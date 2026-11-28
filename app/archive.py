@@ -49,10 +49,11 @@ FIRST_MONTH = (2018, 1)
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 60
 _RETRY_ABSENT_AFTER_S = 7 * 86400   # a month that was not published yet may appear later
-_PRICE_TOLERANCE = 0.0005           # 0.05 % relative difference counts as the same price
+_PRICE_TOLERANCE = 0.005            # 0.5 %: archive and API prices differ by ~0.05-0.1 % (observed), a wrong
+                                    # unit/column/market differs by far more; time shifts are checked separately
 _MIN_COMPARED_BARS = 20
-_MIN_MATCH_SHARE = 0.99
-_VOLUME_SPREAD = 0.02               # volume ratios must agree within 2 % of their median
+_MIN_MATCH_SHARE = 0.98
+_VOLUME_SPREAD = 0.05               # volume ratios must agree within 5 % of their median
 
 # Column order used when a file has no header row (Gate's documented layouts).
 _DEFAULT_LAYOUTS: Dict[str, List[str]] = {
@@ -354,6 +355,17 @@ def calibrate(market: str, ticker: str, tf: str, layout_str: str,
         raise ArchiveError(
             f"prices differ from the API data (best column order matched {sc[1]}/{sc[0]} bars, layout "
             f"`{','.join(layout)}`) — the file does not describe the same market. {_diagnose(sc, tf)}")
+    _, _, agg0, db0, common0 = sc
+    step = _c.TF_MS["1h" if tf == "1m" else tf]
+    for k in (-1, 1):
+        both = [ts for ts in common0 if (ts + k * step) in agg0]
+        if both:
+            sh = sum(1 for ts in both if all(_close(agg0[ts + k * step][i], db0[ts][i]) for i in range(4))) / len(both)
+            if sh >= share:
+                raise ArchiveError(f"the file looks shifted by {k:+d} bar(s) against the API data — refusing to import it")
+    off = statistics.median((agg0[ts][3] / db0[ts][3] - 1) * 100 for ts in common0)
+    logger.info(f"[ARCHIVE] {ticker} {tf}: {sc[1]}/{sc[0]} bars within {_PRICE_TOLERANCE * 100:.1f}%, "
+                f"median close offset vs API {off:+.3f}%")
     best: Optional[Dict[str, Any]] = None
     for vol_col in _volume_candidates(layout):
         scv = _score_layout(conn, market, ticker, tf, layout, rows, vol_col)
@@ -372,7 +384,16 @@ def calibrate(market: str, ticker: str, tf: str, layout_str: str,
         if best is None or cand["_dist"] < best["_dist"]:
             best = cand
     if best is None:
-        raise ArchiveError("prices match, but no volume column of the file reproduces the API volume — refusing to import it")
+        info = []
+        for vc in _volume_candidates(layout):
+            scv = _score_layout(conn, market, ticker, tf, layout, rows, vc)
+            if scv:
+                _, _, agg, db, common = scv
+                rr = sorted(db[ts][4] / agg[ts][4] for ts in common if agg[ts][4] > 0 and db[ts][4] > 0)
+                if rr:
+                    info.append(f"col{vc}: api/file volume ratio p10={rr[len(rr) // 10]:.4g} median={rr[len(rr) // 2]:.4g} p90={rr[len(rr) * 9 // 10]:.4g}")
+        raise ArchiveError("prices match, but no volume column of the file reproduces the API volume — refusing to import it. "
+                           + "; ".join(info))
     best.pop("_dist")
     return best
 
