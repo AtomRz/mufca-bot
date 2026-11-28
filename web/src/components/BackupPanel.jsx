@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import CandleDbSection from './CandleDbSection'
 import { SimScopeFields, SimStatus, BarCoverageWarning, useSimJob, barsError } from './InsightsPanel'
 
 const KIND_LABEL = {
@@ -782,7 +781,6 @@ export default function BackupPanel({ lastEvent, pairs, timeframes, config, onCo
       />
       <RawFillSection pairs={pairs} timeframes={timeframes} />
       <CompFillSection pairs={pairs} timeframes={timeframes} />
-      <CandleDbSection />
     </div>
   )
 }

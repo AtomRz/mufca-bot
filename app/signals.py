@@ -64,6 +64,7 @@ from state import (
     normalize_timestamp,
     is_before_ts,
 )
+import candles
 from utils import safe_fetch_ohlcv, parse_ohlcv, validate_dataframe, Timer, round_price, format_price
 from config import ONCHAIN_ENABLED
 import spread
@@ -1706,7 +1707,68 @@ async def check_signals(
 # 🔙  BACKTEST
 # =====================================================================
 
+def _candles_db_bars(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int, page_limit: int = 1000) -> Optional[list]:
+    """The newest `num_bars` candles from the local candle database (candles.db), completed
+    with a short request for whatever happened since the newest stored bar - so the result
+    has the same shape as an exchange fetch (including the still-forming bar), but only the
+    tail comes from the exchange. None when the database cannot serve this request safely
+    (disabled, other timeframe/pair, too little or holey history, exchange error): the caller
+    then fetches everything from the exchange as before."""
+    if not _cfg.CANDLES_ENABLED or tf not in _cfg.CANDLES_TIMEFRAMES:
+        return None
+    try:
+        tf_ms = exchange.parse_timeframe(tf) * 1000
+        market = "futures" if _cfg.MARKET_MODE == "futures" else "spot"
+        stored = candles.get_bars(market, ticker, tf, limit=num_bars)
+        if not stored:
+            return None
+        # keep only the unbroken run that ends at the newest stored bar
+        k = len(stored) - 1
+        while k > 0 and stored[k][0] - stored[k - 1][0] == tf_ms:
+            k -= 1
+        stored = stored[k:]
+        # an exchange fetch cannot return more than ~MAX_DEPTH_BARS either, so that is enough
+        if len(stored) < min(num_bars, candles.MAX_DEPTH_BARS):
+            return None
+        now_ms = exchange.milliseconds()
+        since = stored[-1][0] + tf_ms
+        tail: list = []
+        while since <= now_ms // tf_ms * tf_ms:
+            chunk = exchange.fetch_ohlcv(ticker, tf, since=since, limit=page_limit)
+            if not chunk:
+                break
+            tail.extend(chunk)
+            next_since = chunk[-1][0] + tf_ms
+            if next_since <= since:
+                break
+            since = next_since
+        merged = {int(b[0]): b for b in stored}
+        for b in tail:
+            merged[int(b[0])] = b
+        bars = [merged[t] for t in sorted(merged)]
+        return bars[-num_bars:]
+    except Exception as e:
+        logger.warning(f"[CANDLES] database read for {ticker} {tf} failed, using the exchange: {e}")
+        return None
+
+
 def _fetch_ohlcv_paginated(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int, page_limit: int = 1000) -> list:
+    """Candles for simulations: from the local candle database when it can serve the request
+    (see _candles_db_bars), otherwise straight from the exchange (_fetch_ohlcv_from_exchange)."""
+    bars = _candles_db_bars(exchange, ticker, tf, num_bars, page_limit)
+    if bars is not None:
+        return bars
+    return _fetch_ohlcv_from_exchange(exchange, ticker, tf, num_bars, page_limit)
+
+
+def _fetch_htf_bars(exchange: ccxt.Exchange, ticker: str, htf: str, num_bars: int) -> list:
+    """Higher-timeframe bars for a simulation. Same result as the old single
+    `exchange.fetch_ohlcv(ticker, htf, limit=num_bars)`: the newest bars, at most one
+    request's worth (Gate returns <= 999 per call) - only the source may be the database."""
+    return _fetch_ohlcv_paginated(exchange, ticker, htf, min(int(num_bars), candles.PAGE_LIMIT))
+
+
+def _fetch_ohlcv_from_exchange(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int, page_limit: int = 1000) -> list:
     """Fetches up to num_bars candles, paginating backward in time.
 
     🆕 (external review, TP1-mode comparison): backtest_history() used to
@@ -2031,7 +2093,7 @@ def backtest_history(
         try:
             df_htf = htf_df
             if df_htf is None and exchange is not None:
-                htf_bars = exchange.fetch_ohlcv(ticker, htf, limit=num_bars)
+                htf_bars = _fetch_htf_bars(exchange, ticker, htf, num_bars)
                 if htf_bars and len(htf_bars) >= 100:
                     df_htf = parse_ohlcv(htf_bars)
             if df_htf is not None and len(df_htf) >= 100:
@@ -2686,7 +2748,7 @@ def _prefetch_backtest_inputs(exchange: ccxt.Exchange, ticker: str, tf: str, num
                 logger.warning(f"[BACKTEST] {ticker} {tf}: relative-strength benchmark fetch failed: {e}")
 
     try:
-        htf_bars = exchange.fetch_ohlcv(ticker, _cfg.HTF_BIAS, limit=num_bars)
+        htf_bars = _fetch_htf_bars(exchange, ticker, _cfg.HTF_BIAS, num_bars)
         if htf_bars and len(htf_bars) >= 100:
             out["htf_df"] = parse_ohlcv(htf_bars)
     except Exception as e:
