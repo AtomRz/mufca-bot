@@ -157,6 +157,18 @@ def _ensure_schema() -> None:
                 "CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)"
             )
             conn.execute(
+                """CREATE TABLE IF NOT EXISTS notifications (
+                       id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                       ts      TEXT NOT NULL,
+                       kind    TEXT NOT NULL,
+                       ticker  TEXT,
+                       tf      TEXT,
+                       side    TEXT,
+                       track   TEXT,
+                       payload TEXT NOT NULL
+                   )"""
+            )
+            conn.execute(
                 "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
             )
@@ -390,6 +402,63 @@ def kv_load(name: str, default: Any = None) -> Any:
 def kv_exists(name: str) -> bool:
     _check(name, _KV_NAME_RE, "document name")
     return _conn().execute("SELECT 1 FROM kv WHERE name = ?", (name,)).fetchone() is not None
+
+
+# ── web notification feed ────────────────────────────────────────────
+# Signals opening, TP1 hits, closed trades and market alerts, kept on the server so every
+# device sees the same list (the web dashboard's bell). Only the newest NOTIF_KEEP survive.
+NOTIF_KINDS = ("signal", "tp1_hit", "trade_closed", "market_shock", "onchain_anomaly")
+NOTIF_KEEP = 200
+
+
+def _notif_row(row: Tuple) -> Dict:
+    nid, ts, kind, ticker, tf, side, track, payload = row
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        data = {}
+    return {"id": nid, "ts": ts, "kind": kind, "ticker": ticker, "tf": tf,
+            "side": side, "track": track, "data": data}
+
+
+def notif_add(kind: str, ticker: Optional[str] = None, tf: Optional[str] = None,
+              side: Optional[str] = None, track: Optional[str] = None,
+              data: Optional[Dict] = None) -> Dict:
+    """Appends one event to the feed and returns it (with its id and time)."""
+    if kind not in NOTIF_KINDS:
+        raise StorageError(f"Invalid notification kind: {kind!r}")
+    if ticker is not None:
+        _check(ticker, _TICKER_RE, "ticker")
+    if tf is not None:
+        _check(tf, _TF_RE, "timeframe")
+    if side is not None:
+        _check_side(side)
+    if track is not None:
+        _check(track, _TRACK_RE, "track")
+    payload = json.dumps(data or {}, separators=(",", ":"), ensure_ascii=False, default=str)
+    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _tx() as conn:
+        cur = conn.execute(
+            "INSERT INTO notifications (ts, kind, ticker, tf, side, track, payload) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (ts, kind, ticker, tf, side, track, payload),
+        )
+        nid = cur.lastrowid
+        conn.execute("DELETE FROM notifications WHERE id <= ?", (nid - NOTIF_KEEP,))
+    return {"id": nid, "ts": ts, "kind": kind, "ticker": ticker, "tf": tf,
+            "side": side, "track": track, "data": json.loads(payload)}
+
+
+def notif_list(limit: int = 50, after_id: Optional[int] = None) -> List[Dict]:
+    """The newest `limit` events, newest first; with `after_id`, only those newer than it."""
+    limit = max(1, min(int(limit), NOTIF_KEEP))
+    sql = "SELECT id, ts, kind, ticker, tf, side, track, payload FROM notifications"
+    params: List[Any] = []
+    if after_id is not None:
+        sql += " WHERE id > ?"
+        params.append(int(after_id))
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    return [_notif_row(r) for r in _conn().execute(sql, params)]
 
 
 # ── runtime-state documents (replace the small *.json state files) ─────

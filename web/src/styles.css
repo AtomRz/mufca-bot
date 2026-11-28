@@ -735,3 +735,44 @@ table.data-table tbody tr:hover .row-delete-btn {
   font-family: var(--font-mono);
   cursor: pointer;
 }
+
+/* 🆕 Notification bell + toasts. The dropdown is position: fixed because .topbar has
+   overflow-x: auto, which would clip an absolutely positioned child. */
+.notif-wrap { position: relative; }
+.notif-btn { position: relative; padding: 4px 8px; }
+.notif-badge {
+  position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--short); color: #fff; font-size: 10px; line-height: 16px;
+  font-family: var(--font-mono); text-align: center;
+}
+.notif-panel {
+  position: fixed; top: 56px; right: 8px; width: min(360px, 92vw); max-height: 70vh; overflow-y: auto;
+  background: var(--bg-panel-raised); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); z-index: 1000;
+}
+.notif-head { padding: 8px 12px; font-weight: 600; border-bottom: 1px solid var(--border); }
+.notif-empty { padding: 16px 12px; color: var(--text-dim); text-align: center; }
+.notif-item {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 8px 12px; text-align: left;
+  background: transparent; border: 0; border-bottom: 1px solid var(--border); color: var(--text); cursor: pointer;
+  border-left: 3px solid transparent;
+}
+.notif-item:hover { background: var(--bg-panel); }
+.notif-item.unread { background: var(--bg-panel); border-left-color: var(--accent); }
+.notif-item.tone-long, .toast.tone-long { border-left-color: var(--long); }
+.notif-item.tone-short, .toast.tone-short { border-left-color: var(--short); }
+.notif-item.tone-warn, .toast.tone-warn { border-left-color: #e0a030; }
+.notif-icon { flex: none; }
+.notif-body { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.notif-title { font-size: 13px; }
+.notif-sub { font-size: 11px; color: var(--text-dim); font-family: var(--font-mono); }
+.notif-time { flex: none; font-size: 10px; color: var(--text-dim); }
+.toast-stack {
+  position: fixed; top: 60px; right: 8px; display: flex; flex-direction: column; gap: 6px;
+  width: min(320px, 92vw); z-index: 1100; pointer-events: none;
+}
+.toast {
+  display: flex; gap: 8px; padding: 8px 12px; pointer-events: auto; cursor: pointer;
+  background: var(--bg-panel-raised); color: var(--text); border: 1px solid var(--border);
+  border-left: 3px solid var(--accent); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}

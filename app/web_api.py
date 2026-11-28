@@ -74,6 +74,7 @@ import trendlines
 from state import (load_signals_history, save_signals_history, delete_signal_record, analyze_confidence_components,
                    normalize_origin, record_matches_origin, cancel_open_records_for_ticker)
 import push as _push
+import storage
 import derivatives
 import onchain as _onchain
 import spread
@@ -577,6 +578,15 @@ async def get_shock_status():
         "blocks_entries": bool(_cfg.SHOCK_GUARD_BLOCK_ENTRIES),
         "alerts_muted": not _cfg.SYSTEM_ALERTS_ENABLED,
     }
+
+
+@app.get("/api/notifications")
+async def get_notifications(limit: int = 50, after: Optional[int] = None):
+    """The dashboard's notification feed (signals opened, TP1 hits, closed trades, market
+    alerts), newest first. `after=<id>` returns only newer events (used to catch up after a
+    reconnect). Stored in mufca.db, so every device sees the same list."""
+    items = await asyncio.to_thread(storage.notif_list, limit, after)
+    return {"items": items}
 
 
 @app.get("/api/nyse")

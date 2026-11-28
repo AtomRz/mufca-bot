@@ -146,6 +146,7 @@ export const api = {
     request('/api/spread/reset', { method: 'POST', body: JSON.stringify({ ticker }) }),
   getShadow: () => request('/api/shadow'),
   getShock: () => request('/api/shock'),
+  getNotifications: (limit = 50, after = null) => request(`/api/notifications?limit=${limit}${after != null ? `&after=${after}` : ''}`),
   getNyse: () => request('/api/nyse'),
   getComponents: (minSamples = 30, split = false, shadow = false, origin = 'all', byTicker = false) =>
     request(`/api/components?min_samples=${minSamples}&split=${split}&shadow=${shadow}&origin=${origin}&by_ticker=${byTicker}`),
