@@ -608,7 +608,7 @@ async def candlesimport_cmd(ctx, *args):
             lines.append(f"⏳ Running: {job['done']}/{job['total']} series, now `{job['current']}`, +{job['new_rows']:,} bars so far")
         for r in archive.import_status():
             lines.append(f"`{r['ticker']} {r['tf']}` ({r['market']}) {r['status']}: {r['months']} month(s), +{r['new_rows']:,} bars"
-                         f" · {r['first_month']}…{r['last_month']}")
+                         f" · {r['first_month']}…{r['last_month']}" + (f"\n   ↳ {r['note']}" if r.get("note") and r["status"] != "done" else ""))
         await _send_long(ctx, "\n".join(lines) or "Nothing imported yet. Start with `!candlesimport`.")
         return
     tickers = list(_cfg.TICKERS)
