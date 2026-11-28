@@ -75,6 +75,8 @@ from state import (load_signals_history, save_signals_history, delete_signal_rec
                    normalize_origin, record_matches_origin, cancel_open_records_for_ticker)
 import push as _push
 import storage
+import candles as _candles
+import archive as _archive
 import derivatives
 import onchain as _onchain
 import spread
@@ -578,6 +580,54 @@ async def get_shock_status():
         "blocks_entries": bool(_cfg.SHOCK_GUARD_BLOCK_ENTRIES),
         "alerts_muted": not _cfg.SYSTEM_ALERTS_ENABLED,
     }
+
+
+class CandleImportIn(BaseModel):
+    ticker: Optional[str] = None     # None = every tracked pair
+    tf: Optional[str] = None         # None = every collected timeframe
+
+
+_import_task = None
+
+
+@app.get("/api/candles")
+async def get_candles():
+    """Local candle database: coverage per pair/timeframe, size, the running archive import
+    and what earlier imports did (Backup tab)."""
+    def _read():
+        return {"coverage": _candles.coverage(), "size_mb": round(_candles.db_size_bytes() / 1_048_576, 1),
+                "imports": _archive.import_status()}
+    data = await asyncio.to_thread(_read)
+    data["job"] = _archive.job_state()
+    return data
+
+
+@app.post("/api/candles/import")
+async def start_candle_import(body: CandleImportIn):
+    """Starts the Gate-archive import in the background (one at a time); progress via GET /api/candles."""
+    global _import_task
+    tickers = [body.ticker] if body.ticker else list(_cfg.TICKERS)
+    if body.ticker and body.ticker not in _cfg.TICKERS:
+        raise HTTPException(status_code=400, detail=f"{body.ticker} is not a tracked pair")
+    tfs = [body.tf] if body.tf else list(_cfg.CANDLES_TIMEFRAMES)
+    if any(f not in _candles.TF_MS for f in tfs):
+        raise HTTPException(status_code=400, detail="Unknown timeframe")
+    if _archive.job_state().get("running"):
+        raise HTTPException(status_code=409, detail="An archive import is already running")
+
+    async def _run():
+        try:
+            await _archive.run_import(tickers, tfs)
+        except Exception as e:
+            logger.error(f"[ARCHIVE] import failed: {e}", exc_info=True)
+    _import_task = asyncio.create_task(_run())
+    return {"started": True, "series": len(tickers) * len(tfs)}
+
+
+@app.post("/api/candles/import/stop")
+async def stop_candle_import():
+    _archive.request_stop()
+    return {"stopping": True}
 
 
 @app.get("/api/notifications")

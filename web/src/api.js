@@ -146,6 +146,9 @@ export const api = {
     request('/api/spread/reset', { method: 'POST', body: JSON.stringify({ ticker }) }),
   getShadow: () => request('/api/shadow'),
   getShock: () => request('/api/shock'),
+  getCandles: () => request('/api/candles'),
+  startCandleImport: (ticker = null, tf = null) => request('/api/candles/import', { method: 'POST', body: JSON.stringify({ ticker, tf }) }),
+  stopCandleImport: () => request('/api/candles/import/stop', { method: 'POST' }),
   getNotifications: (limit = 50, after = null) => request(`/api/notifications?limit=${limit}${after != null ? `&after=${after}` : ''}`),
   getNyse: () => request('/api/nyse'),
   getComponents: (minSamples = 30, split = false, shadow = false, origin = 'all', byTicker = false) =>

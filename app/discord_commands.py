@@ -59,6 +59,7 @@ import filter_stats
 import history_backup
 import history_tools
 import candles
+import archive
 import storage
 import volume_gate
 import smc
@@ -588,6 +589,67 @@ async def candles_cmd(ctx):
         gaps = f" · ⚠️ {r['gaps']} gap(s)" if r["gaps"] else ""
         lines.append(f"`{r['ticker']} {r['tf']}` ({r['market']}): {r['bars']:,} bars · {first} → {last} UTC{gaps}")
     await _send_long(ctx, "\n".join(lines))
+
+
+@core.bot.command(name="candlesimport")
+async def candlesimport_cmd(ctx, *args):
+    """!candlesimport [pair|all] [tf|all] | status | stop - fills candles.db with Gate's monthly
+    archives (years of history instead of what the API still serves). Verified against the
+    API bars before anything is stored; existing bars are never overwritten."""
+    word = args[0].lower() if args else ""
+    if word == "stop":
+        archive.request_stop()
+        await ctx.send("⏹️ Stop requested — the import ends after the file it is working on.")
+        return
+    if word == "status":
+        job = archive.job_state()
+        lines = []
+        if job.get("running"):
+            lines.append(f"⏳ Running: {job['done']}/{job['total']} series, now `{job['current']}`, +{job['new_rows']:,} bars so far")
+        for r in archive.import_status():
+            lines.append(f"`{r['ticker']} {r['tf']}` ({r['market']}) {r['status']}: {r['months']} month(s), +{r['new_rows']:,} bars"
+                         f" · {r['first_month']}…{r['last_month']}")
+        await _send_long(ctx, "\n".join(lines) or "Nothing imported yet. Start with `!candlesimport`.")
+        return
+    tickers = list(_cfg.TICKERS)
+    tfs = list(_cfg.CANDLES_TIMEFRAMES)
+    for a in args:
+        if a.lower() == "all":
+            continue
+        if a in archive._c.TF_MS:
+            tfs = [a]
+        else:
+            pair = a.upper() if "/" in a else f"{a.upper()}/USDT"
+            if pair not in tickers:
+                await ctx.send(f"`{pair}` is not a tracked pair.")
+                return
+            tickers = [pair]
+    if archive.job_state().get("running"):
+        await ctx.send("An archive import is already running — `!candlesimport status`.")
+        return
+    await ctx.send(f"⬇️ Importing Gate archives for {', '.join(tickers)} × {', '.join(tfs)}. This can take a while "
+                   f"(1m is large); progress: `!candlesimport status`, abort: `!candlesimport stop`.")
+
+    async def _job():
+        try:
+            job = await archive.run_import(tickers, tfs)
+        except archive.ArchiveError as e:
+            await ctx.send(f"⚠️ {e}")
+            return
+        except Exception as e:
+            logger.error(f"[ARCHIVE] import failed: {e}", exc_info=True)
+            await ctx.send(f"⚠️ Archive import failed: {e}")
+            return
+        lines = [f"✅ Archive import finished: +{job['new_rows']:,} bars"]
+        for r in job["results"]:
+            flags = [f"{r[k]} {k}" for k in ("absent", "unverified", "failed") if r[k]]
+            lines.append(f"`{r['ticker']} {r['tf']}`: {r['files']} file(s), +{r['new_rows']:,}"
+                         + (f" · {', '.join(flags)}" if flags else ""))
+        if any(r["unverified"] for r in job["results"]):
+            lines.append("ℹ️ *unverified* = no API bars to compare with yet; the collector needs to run first.")
+        await _send_long(ctx, "\n".join(lines))
+
+    core.bot.loop.create_task(_job())
 
 
 @core.bot.command(name="restore")
