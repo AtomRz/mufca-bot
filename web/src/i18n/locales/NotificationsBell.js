@@ -1,0 +1,31 @@
+// Translations for NotificationsBell.jsx (bell + toasts).
+export default {
+  ru: {
+    'Notifications': 'Уведомления',
+    'No events yet': 'Событий пока нет',
+    'just now': 'только что',
+    'LONG': 'LONG',
+    'SHORT': 'SHORT',
+    'Entry': 'Вход',
+    'New SL': 'Новый SL',
+    'Signal: {pair} {side}': 'Сигнал: {pair} {side}',
+    'TP1 hit: {pair} {side}': 'TP1 достигнут: {pair} {side}',
+    'Closed: {pair} {side} {pnl}': 'Закрыта: {pair} {side} {pnl}',
+    'Market shock: {pair}': 'Рыночный шок: {pair}',
+    'On-chain anomaly: {x}': 'On-chain аномалия: {x}',
+  },
+  ka: {
+    'Notifications': 'შეტყობინებები',
+    'No events yet': 'მოვლენები ჯერ არ არის',
+    'just now': 'ახლახან',
+    'LONG': 'LONG',
+    'SHORT': 'SHORT',
+    'Entry': 'შესვლა',
+    'New SL': 'ახალი SL',
+    'Signal: {pair} {side}': 'სიგნალი: {pair} {side}',
+    'TP1 hit: {pair} {side}': 'TP1 მიღწეულია: {pair} {side}',
+    'Closed: {pair} {side} {pnl}': 'დაიხურა: {pair} {side} {pnl}',
+    'Market shock: {pair}': 'საბაზრო შოკი: {pair}',
+    'On-chain anomaly: {x}': 'On-chain ანომალია: {x}',
+  },
+}

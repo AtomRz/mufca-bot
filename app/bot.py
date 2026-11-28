@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import time
 import discord
 from discord.ext import tasks, commands
@@ -393,6 +394,8 @@ async def _apply_tp1(exchange, channel, st, trade, track, ticker, tf,
         })
     except Exception as ws_err:
         logger.warning(f"[WS] broadcast failed: {ws_err}")
+    await _notify_web("tp1_hit", ticker, tf, side, track, entry=entry, tp1=tp1_price,
+                      new_sl=new_sl, sl_mode=_cfg.TP1_SL_MODE)
     try:
         import push as _push
         await asyncio.to_thread(
@@ -665,6 +668,24 @@ async def _run_ai_verdict(exchange, message, embed, ticker, tf, sig_type, price,
         logger.warning(f"[AI] verdict task failed for {ticker} {tf}: {e}", exc_info=True)
 
 
+async def _notify_web(kind: str, ticker: Optional[str] = None, tf: Optional[str] = None,
+                      side: Optional[str] = None, track: Optional[str] = None, **data) -> None:
+    """Adds an event to the web dashboard's notification feed (kept on the server, so
+    every device sees the same list) and pushes it to the open dashboards. Never raises:
+    the feed must not be able to break a trade notification on the other channels."""
+    side = str(side).lower() if side is not None else None
+    if side not in ("long", "short"):
+        side = None
+    if track is not None and not re.match(r"^[a-z0-9_]{1,20}$", str(track)):
+        track = None
+    try:
+        rec = await asyncio.to_thread(storage.notif_add, kind, ticker, tf, side, track, data)
+        from web_api import broadcast_event
+        await broadcast_event({"type": "notification", "notification": rec})
+    except Exception as e:
+        logger.warning(f"[NOTIF] could not record a {kind} notification: {e}")
+
+
 async def _send_system_alert(channel, text: str, push_title: str, push_body: str, event: Dict) -> None:
     """Fan a system alert out to Discord, the web dashboard (WebSocket) and
     push. Every channel has its own try/except so one failing can't swallow
@@ -679,6 +700,11 @@ async def _send_system_alert(channel, text: str, push_title: str, push_body: str
         await broadcast_event(event)
     except Exception as ws_err:
         logger.warning(f"[WS] broadcast failed: {ws_err}")
+    await _notify_web(
+        str(event.get("type")), ticker=event.get("ticker"), tf=event.get("timeframe"),
+        **{k: v for k, v in event.items() if k in ("direction", "move_pct", "bars", "move_atr", "exchange", "wallet", "change_pct", "prev_eth", "curr_eth")},
+        anomaly=event.get("kind"),
+    )
     if not _cfg.SYSTEM_ALERTS_ENABLED:
         logger.info(f"[ALERT] {event.get('type')} muted (system alerts toggle off) — web status only")
         return
@@ -992,6 +1018,12 @@ async def market_scanner():
                             })
                         except Exception as ws_err:
                             logger.warning(f"[WS] broadcast failed: {ws_err}")
+                        await _notify_web(
+                            "signal", ticker, tf,
+                            "long" if ("BUY" in sig_type or "LONG" in sig_type) else "short",
+                            next((k for k, v in _cfg.TRACK_LABELS.items() if sig_type.startswith(f"{v} ")), None),
+                            sig_type=sig_type, price=price, sl=sl, tp=tp, tp1=tp1, leverage=leverage,
+                        )
                         # 🆕 Android push — same information as Discord/WS, but
                         # arrives even if the app is closed. send_push makes
                         # blocking HTTP requests (firebase-admin), so it's
@@ -1070,6 +1102,11 @@ async def market_scanner():
                                             )
                                         except Exception as discord_err:
                                             logger.error(f"[DISCORD] Failed to send trade closed for {ticker} {tf}: {discord_err}", exc_info=True)
+                                    await _notify_web(
+                                        "trade_closed", ticker, tf, last.get("side"), track,
+                                        entry=last.get("entry"), exit=last.get("exit"), pnl_pct=last.get("pnl_pct"),
+                                        result=last.get("result"), bars_held=last.get("bars_held"), delayed=age >= 35,
+                                    )
                                     notified_ids[trade_id] = None
                                     _save_closure_notified(notified_ids)
                                     st[notified_key] = True

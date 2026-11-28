@@ -14,6 +14,7 @@ import SignalLamps from './components/SignalLamps'
 import ShadowLamp from './components/ShadowLamp'
 import ShockLamp from './components/ShockLamp'
 import NyseLamp from './components/NyseLamp'
+import NotificationsBell, { Toasts } from './components/NotificationsBell'
 import { useI18n, LanguageSwitcher } from './i18n'
 import { ThemeSwitcher } from './theme'
 
@@ -47,6 +48,54 @@ export default function App() {
   const [chartTf, setChartTf] = useState('1h')
   const [chartLoading, setChartLoading] = useState(false)
   const contentRef = useRef(null)
+
+  // 🆕 notification feed (server-side list, newest first); "seen" is remembered per device
+  const [notifs, setNotifs] = useState([])
+  const [toasts, setToasts] = useState([])
+  const [lastSeenId, setLastSeenId] = useState(() => {
+    try { return parseInt(localStorage.getItem('mufca.notifSeen') || '0', 10) || 0 } catch { return 0 }
+  })
+  const markSeen = useCallback((id) => {
+    setLastSeenId((cur) => {
+      if (id <= cur) return cur
+      try { localStorage.setItem('mufca.notifSeen', String(id)) } catch { /* private mode */ }
+      return id
+    })
+  }, [])
+  const mergeNotifs = useCallback((incoming) => {
+    setNotifs((cur) => {
+      const byId = new Map(cur.map((n) => [n.id, n]))
+      incoming.forEach((n) => byId.set(n.id, n))
+      return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, 50)
+    })
+  }, [])
+  const loadNotifs = useCallback(async () => {
+    try {
+      const items = (await api.getNotifications(50)).items || []
+      // a device that has never used the bell starts with a clean badge instead of 50 "unread"
+      let fresh = false
+      try { fresh = localStorage.getItem('mufca.notifSeen') === null } catch { /* ignore */ }
+      if (fresh && items.length) markSeen(items[0].id)
+      mergeNotifs(items)
+    } catch { /* retried on reconnect */ }
+  }, [mergeNotifs, markSeen])
+  const loadNotifsRef = useRef(loadNotifs)
+  loadNotifsRef.current = loadNotifs
+  const pushNotifRef = useRef(null)
+  pushNotifRef.current = (n) => {
+    mergeNotifs([n])
+    setToasts((cur) => [...cur.filter((x) => x.id !== n.id), n].slice(-3))
+    setTimeout(() => setToasts((cur) => cur.filter((x) => x.id !== n.id)), 6000)
+  }
+  const openNotif = useCallback((n) => {
+    if (n.ticker) setChartTicker(n.ticker)
+    if (n.tf) setChartTf(n.tf)
+    setTab(n.ticker ? 'chart' : 'status')
+  }, [])
+  useEffect(() => {
+    const unread = notifs.filter((n) => n.id > lastSeenId).length
+    document.title = unread > 0 ? `(${unread}) ${document.title.replace(/^\(\d+\) /, '')}` : document.title.replace(/^\(\d+\) /, '')
+  }, [notifs, lastSeenId])
 
   const loadConfig = useCallback(() => {
     api.getConfig().then(setConfig).catch(() => {})
@@ -143,6 +192,7 @@ export default function App() {
         setPulseKey((k) => k + 1)
         if (event.type === 'config_changed') { loadConfigRef.current(); loadPulseRef.current(); loadShadowRef.current(); loadShockRef.current() }
         if (event.type === 'market_shock' || event.type === 'onchain_anomaly') loadShockRef.current()
+        if (event.type === 'notification' && event.notification) pushNotifRef.current(event.notification)
         if (event.type === 'scan_tick' && !document.hidden && Date.now() - lastShadowAt.current >= 20000) {
           loadShadowRef.current()
         }
@@ -162,6 +212,7 @@ export default function App() {
         // and pulse (an initial config load that failed also gets retried this way)
         if (status === 'connected') {
           if (connectedOnce) { loadConfigRef.current(); loadPulseRef.current(); loadShadowRef.current(); loadShockRef.current() }
+          loadNotifsRef.current()
           connectedOnce = true
         }
       },
@@ -256,6 +307,7 @@ export default function App() {
         <ShockLamp shock={shock} onClick={() => setTab('status')} />
         <ShadowLamp shadow={shadow} onClick={() => setTab('insights')} />
         <div className="spacer" />
+        <NotificationsBell items={notifs} lastSeenId={lastSeenId} onSeen={markSeen} onOpen={openNotif} />
         {chartLoading && <span className="conn-label" style={{ color: 'var(--accent)' }}>{t('loading…')}</span>}
         <span className="conn-label">
           {connStatus === 'connected' ? t('live') : t(connStatus)}
@@ -270,6 +322,7 @@ export default function App() {
           {t('Log out')}
         </button>
       </header>
+      <Toasts toasts={toasts} onClose={(id) => setToasts((c) => c.filter((x) => x.id !== id))} onOpen={openNotif} />
 
       <nav className="tabs">
         {TABS.map((item) => (
