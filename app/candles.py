@@ -54,6 +54,11 @@ MAX_DEPTH_BARS = 9_990
 # Gate returns at most 999 bars per request (see signals._fetch_ohlcv_paginated).
 PAGE_LIMIT = 999
 _TOO_OLD_RETRIES = 5
+# No Gate market is older than this; asking for older bars only returns nothing. A first run
+# (e.g. 1d, where "10 000 bars back" would mean the year 1999) starts here at the earliest.
+EARLIEST_MS = 1_514_764_800_000  # 2018-01-01 UTC
+# Safety valve: how many consecutive windows with nothing in them we skip before giving up.
+_EMPTY_WINDOWS_MAX = 60
 
 
 class CandlesError(Exception):
@@ -276,7 +281,7 @@ def topup(exchange: ccxt.Exchange, market: str, ticker: str, tf: str) -> int:
     newest_closed = (now_ms // tf_ms - 1) * tf_ms  # open time of the last bar that has closed
 
     if last is None:
-        since = oldest_allowed
+        since = max(oldest_allowed, (EARLIEST_MS // tf_ms) * tf_ms)
     else:
         since = last + tf_ms
         if since < oldest_allowed:
@@ -289,6 +294,8 @@ def topup(exchange: ccxt.Exchange, market: str, ticker: str, tf: str) -> int:
     inserted = 0
     prev = last
     retries = 0
+    empty_windows = 0
+    window_ms = PAGE_LIMIT * tf_ms
     while since <= newest_closed:
         try:
             chunk = exchange.fetch_ohlcv(ticker, tf, since=since, limit=PAGE_LIMIT)
@@ -297,9 +304,24 @@ def topup(exchange: ccxt.Exchange, market: str, ticker: str, tf: str) -> int:
                 retries += 1
                 since += 20 * tf_ms  # our estimate of the window edge was a bit off
                 continue
+            if (isinstance(e, ccxt.BadRequest) and prev is None
+                    and empty_windows < _EMPTY_WINDOWS_MAX and since + window_ms <= newest_closed):
+                # nothing stored yet and the exchange rejects this start (e.g. before the
+                # contract was listed): move the start forward instead of giving up
+                empty_windows += 1
+                since += window_ms
+                continue
             raise
         if not chunk:
+            # Nothing in this window. If there is still time ahead of it, the market simply
+            # did not exist yet (first run) or the exchange has a hole longer than one
+            # window: skip ahead. Otherwise we are caught up.
+            if since + window_ms <= newest_closed and empty_windows < _EMPTY_WINDOWS_MAX:
+                empty_windows += 1
+                since += window_ms
+                continue
             break
+        empty_windows = 0
         rows = []
         for bar in chunk:
             row = _clean_bar(bar)
