@@ -143,7 +143,9 @@ def _set_status(conn, market, ticker, tf, month, status, rows=0, new_rows=0, not
 def import_status(market: Optional[str] = None) -> List[Dict[str, Any]]:
     """Per series: months imported / absent / unverified / failed and rows added."""
     conn = _ensure_tables()
-    sql = ("SELECT market, ticker, tf, status, COUNT(*), COALESCE(SUM(new_rows), 0), MIN(month), MAX(month) "
+    sql = ("SELECT market, ticker, tf, status, COUNT(*), COALESCE(SUM(new_rows), 0), MIN(month), MAX(month), "
+           "(SELECT i2.note FROM imports i2 WHERE i2.market = imports.market AND i2.ticker = imports.ticker "
+           "AND i2.tf = imports.tf AND i2.status = imports.status AND i2.note <> '' ORDER BY i2.at DESC LIMIT 1) "
            "FROM imports")
     params: List[Any] = []
     if market:
@@ -151,7 +153,8 @@ def import_status(market: Optional[str] = None) -> List[Dict[str, Any]]:
         params.append(_c._check_market(market))
     sql += " GROUP BY market, ticker, tf, status ORDER BY market, ticker, tf, status"
     return [{"market": m, "ticker": t, "tf": f, "status": s, "months": n, "new_rows": nr,
-             "first_month": a, "last_month": b} for m, t, f, s, n, nr, a, b in conn.execute(sql, params)]
+             "first_month": a, "last_month": b, "note": note}
+            for m, t, f, s, n, nr, a, b, note in conn.execute(sql, params)]
 
 
 # ── download + parse ────────────────────────────────────────────────────

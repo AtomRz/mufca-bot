@@ -68,8 +68,8 @@ export default function CandleDbSection() {
         </div>
       )}
       {issue.length > 0 && (
-        <p style={{ ...small, marginTop: 8 }}>
-          {issue.map((r) => `${r.ticker} ${r.tf}: ${r.months} ${t(r.status === 'failed' ? 'failed' : 'unverified')}`).join(' · ')}
+        <p style={{ ...small, marginTop: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          {issue.map((r) => `${r.ticker} ${r.tf}: ${r.months} ${t(r.status === 'failed' ? 'failed' : 'unverified')}${r.note ? ` — ${r.note}` : ''}`).join('\n')}
         </p>
       )}
     </div>
