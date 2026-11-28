@@ -136,7 +136,7 @@ def _set_status(conn, market, ticker, tf, month, status, rows=0, new_rows=0, not
     conn.execute(
         "INSERT OR REPLACE INTO imports (market, ticker, tf, month, status, rows, new_rows, note, at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (market, ticker, tf, month, status, rows, new_rows, (note or "")[:300], int(time.time())),
+        (market, ticker, tf, month, status, rows, new_rows, (note or "")[:700], int(time.time())),
     )
 
 
@@ -276,6 +276,28 @@ def _score_layout(conn, market, ticker, tf, layout: List[str], rows, vol_col: in
     return len(common), ok, agg, db, common
 
 
+def _diagnose(sc, tf: str) -> str:
+    """Short evidence for a refused file: per-field match, time shift, which days match, samples."""
+    _, _, agg, db, common = sc
+    step = _c.TF_MS["1h" if tf == "1m" else tf]
+    field = "".join(
+        f"{n}={sum(1 for ts in common if _close(agg[ts][i], db[ts][i])) * 100 // len(common)}% "
+        for i, n in enumerate("ohlc"))
+    shifts = []
+    for k in (-1, 1):
+        both = [ts for ts in common if (ts + k * step) in agg]
+        if both:
+            shifts.append(f"shift{k:+d}={sum(1 for ts in both if all(_close(agg[ts + k * step][i], db[ts][i]) for i in range(4))) * 100 // len(both)}%")
+    days = sorted({datetime.fromtimestamp(ts / 1000, tz=timezone.utc).day for ts in common
+                   if all(_close(agg[ts][i], db[ts][i]) for i in range(4))})
+    bad = next((ts for ts in common if not all(_close(agg[ts][i], db[ts][i]) for i in range(4))), None)
+    sample = ""
+    if bad is not None:
+        f = lambda r: "/".join(f"{x:.6g}" for x in r[:4])
+        sample = f" first bad {datetime.fromtimestamp(bad / 1000, tz=timezone.utc):%d %H:%M}: file {f(agg[bad])} api {f(db[bad])}."
+    return f"fields {field}{' '.join(shifts)}; matching days {days[:12]}.{sample}"
+
+
 def _price_permutations(layout: List[str], rows) -> List[List[str]]:
     """Column-name assignments to try. The documented layout comes first; if the file's
     columns are ordered differently (it has happened: open/close swapped), every way of
@@ -331,7 +353,7 @@ def calibrate(market: str, ticker: str, tf: str, layout_str: str,
     if share < _MIN_MATCH_SHARE:
         raise ArchiveError(
             f"prices differ from the API data (best column order matched {sc[1]}/{sc[0]} bars, layout "
-            f"`{','.join(layout)}`) — the file does not describe the same market")
+            f"`{','.join(layout)}`) — the file does not describe the same market. {_diagnose(sc, tf)}")
     best: Optional[Dict[str, Any]] = None
     for vol_col in _volume_candidates(layout):
         scv = _score_layout(conn, market, ticker, tf, layout, rows, vol_col)
