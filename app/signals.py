@@ -1761,11 +1761,15 @@ def _fetch_ohlcv_paginated(exchange: ccxt.Exchange, ticker: str, tf: str, num_ba
     return _fetch_ohlcv_from_exchange(exchange, ticker, tf, num_bars, page_limit)
 
 
-def _fetch_htf_bars(exchange: ccxt.Exchange, ticker: str, htf: str, num_bars: int) -> list:
-    """Higher-timeframe bars for a simulation. Same result as the old single
-    `exchange.fetch_ohlcv(ticker, htf, limit=num_bars)`: the newest bars, at most one
-    request's worth (Gate returns <= 999 per call) - only the source may be the database."""
-    return _fetch_ohlcv_paginated(exchange, ticker, htf, min(int(num_bars), candles.PAGE_LIMIT))
+def _fetch_htf_bars(exchange: ccxt.Exchange, ticker: str, tf: str, htf: str, num_bars: int) -> list:
+    """Higher-timeframe bars covering a whole simulation of `num_bars` bars of `tf`, plus a
+    warm-up for the HTF FRAMA. (Before v5.1.0 this was a single request, which Gate caps at
+    ~999 bars - so on long runs only the newest part of the window had an HTF bias and every
+    older bar saw a neutral one.)"""
+    tf_ms = exchange.parse_timeframe(tf) * 1000
+    htf_ms = exchange.parse_timeframe(htf) * 1000
+    need = -(-int(num_bars) * tf_ms // htf_ms) + 150 if htf_ms > tf_ms else int(num_bars)
+    return _fetch_ohlcv_paginated(exchange, ticker, htf, max(need, 200))
 
 
 def _fetch_ohlcv_from_exchange(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int, page_limit: int = 1000) -> list:
@@ -2093,7 +2097,7 @@ def backtest_history(
         try:
             df_htf = htf_df
             if df_htf is None and exchange is not None:
-                htf_bars = _fetch_htf_bars(exchange, ticker, htf, num_bars)
+                htf_bars = _fetch_htf_bars(exchange, ticker, tf, htf, num_bars)
                 if htf_bars and len(htf_bars) >= 100:
                     df_htf = parse_ohlcv(htf_bars)
             if df_htf is not None and len(df_htf) >= 100:
@@ -2748,7 +2752,7 @@ def _prefetch_backtest_inputs(exchange: ccxt.Exchange, ticker: str, tf: str, num
                 logger.warning(f"[BACKTEST] {ticker} {tf}: relative-strength benchmark fetch failed: {e}")
 
     try:
-        htf_bars = _fetch_htf_bars(exchange, ticker, _cfg.HTF_BIAS, num_bars)
+        htf_bars = _fetch_htf_bars(exchange, ticker, tf, _cfg.HTF_BIAS, num_bars)
         if htf_bars and len(htf_bars) >= 100:
             out["htf_df"] = parse_ohlcv(htf_bars)
     except Exception as e:
