@@ -253,39 +253,91 @@ def _close(a: float, b: float) -> bool:
     return abs(a - b) <= _PRICE_TOLERANCE * max(abs(a), abs(b), 1e-12)
 
 
+def _score_layout(conn, market, ticker, tf, layout: List[str], rows, vol_col: int):
+    """How well one column assignment reproduces the stored API bars.
+    -> (compared, ok_bars, agg, db, common) or None when there is no overlap."""
+    tf_ms = _c.TF_MS[tf]
+    target = "1h" if tf == "1m" else tf
+    target_ms = _c.TF_MS[target]
+    bars = [b for b in (_bar_from_row(layout, r, vol_col) for r in rows) if b]
+    if not bars:
+        return None
+    agg = _aggregate(bars, tf_ms, target_ms) if target_ms != tf_ms else {b[0]: b[1:] for b in bars}
+    if not agg:
+        return None
+    lo, hi = min(agg), max(agg)
+    db = {ts: (o, h, l, c, v) for ts, o, h, l, c, v in conn.execute(
+        "SELECT ts, o, h, l, c, v FROM candles WHERE market = ? AND ticker = ? AND tf = ? AND ts BETWEEN ? AND ?",
+        (market, ticker, target, lo, hi))}
+    common = sorted(set(agg) & set(db))
+    if len(common) < _MIN_COMPARED_BARS:
+        return None
+    ok = sum(1 for ts in common if all(_close(agg[ts][i], db[ts][i]) for i in range(4)))
+    return len(common), ok, agg, db, common
+
+
+def _price_permutations(layout: List[str], rows) -> List[List[str]]:
+    """Column-name assignments to try. The documented layout comes first; if the file's
+    columns are ordered differently (it has happened: open/close swapped), every way of
+    giving open/high/low/close to the price-like columns is tried as well."""
+    out = [list(layout)]
+    ts_i = layout.index("timestamp") if "timestamp" in layout else 0
+    ncols = max((len(r) for r in rows[:50]), default=0)
+    medians = []
+    for i in range(ncols):
+        vals = [r[i] for r in rows[:2000] if i < len(r) and r[i] is not None]
+        medians.append(statistics.median(vals) if vals else None)
+    ref = medians[layout.index("close")] if "close" in layout and layout.index("close") < len(medians) else None
+    if not ref or ref <= 0:
+        return out
+    price_cols = [i for i in range(ncols) if i != ts_i and medians[i] is not None and 0.8 * ref <= medians[i] <= 1.2 * ref]
+    if len(price_cols) != 4:
+        return out
+    import itertools
+    for perm in itertools.permutations(("open", "high", "low", "close")):
+        cand = [f"col{i}" for i in range(ncols)]
+        cand[ts_i] = "timestamp"
+        for col, name in zip(price_cols, perm):
+            cand[col] = name
+        if cand != list(layout) and len(cand) == len(layout):
+            out.append(cand)
+    return out
+
+
 def calibrate(market: str, ticker: str, tf: str, layout_str: str,
               rows: List[List[Optional[float]]]) -> Optional[Dict[str, Any]]:
     """Compares one archive month with the API bars in candles.db. Returns
-    {'vol_col', 'vol_scale', 'compared'} when prices match and some volume column x a
-    constant scale reproduces the API volume; None when there is no (or no good) overlap."""
-    layout = layout_str.split(",")
-    tf_ms = _c.TF_MS[tf]
+    {'layout', 'vol_col', 'vol_scale', 'compared'} when prices match and some volume column x
+    a constant scale reproduces the API volume; None when there is no overlap; raises
+    ArchiveError (with the per-field evidence) when the file contradicts the API data."""
     conn = _c._conn()
-    target = tf if tf != "1m" else "1h"
-    if tf not in ("1m", "1h", "4h", "1d"):
-        target = tf
-    target_ms = _c.TF_MS[target]
-    cands = _volume_candidates(layout)
+    layout0 = layout_str.split(",")
+    best_price = None            # (ok_share, layout, scored)
+    for layout in _price_permutations(layout0, rows):
+        vcands = _volume_candidates(layout)
+        if not vcands:
+            continue
+        sc = _score_layout(conn, market, ticker, tf, layout, rows, vcands[0])
+        if sc is None:
+            return None            # no usable overlap
+        share = sc[1] / sc[0]
+        if best_price is None or share > best_price[0]:
+            best_price = (share, layout, sc)
+        if share >= _MIN_MATCH_SHARE:
+            break
+    if best_price is None:
+        raise ArchiveError("file has no usable columns")
+    share, layout, sc = best_price
+    if share < _MIN_MATCH_SHARE:
+        raise ArchiveError(
+            f"prices differ from the API data (best column order matched {sc[1]}/{sc[0]} bars, layout "
+            f"`{','.join(layout)}`) — the file does not describe the same market")
     best: Optional[Dict[str, Any]] = None
-    for vol_col in cands:
-        bars = [b for b in (_bar_from_row(layout, r, vol_col) for r in rows) if b]
-        if not bars:
+    for vol_col in _volume_candidates(layout):
+        scv = _score_layout(conn, market, ticker, tf, layout, rows, vol_col)
+        if scv is None:
             continue
-        agg = _aggregate(bars, tf_ms, target_ms) if target_ms != tf_ms else {b[0]: b[1:] for b in bars}
-        if not agg:
-            continue
-        lo, hi = min(agg), max(agg)
-        db = {ts: (o, h, l, c, v) for ts, o, h, l, c, v in conn.execute(
-            "SELECT ts, o, h, l, c, v FROM candles WHERE market = ? AND ticker = ? AND tf = ? AND ts BETWEEN ? AND ?",
-            (market, ticker, target, lo, hi))}
-        common = sorted(set(agg) & set(db))
-        if len(common) < _MIN_COMPARED_BARS:
-            return None            # no usable overlap: independent of the volume column
-        ok = sum(1 for ts in common if all(_close(agg[ts][i], db[ts][i]) for i in range(4)))
-        if ok / len(common) < _MIN_MATCH_SHARE:
-            raise ArchiveError(
-                f"prices differ from the API data ({ok}/{len(common)} bars match) — "
-                f"the file does not describe the same market or layout `{layout_str}` is wrong")
+        _, _, agg, db, common = scv
         ratios = [db[ts][4] / agg[ts][4] for ts in common if agg[ts][4] > 0 and db[ts][4] > 0]
         if len(ratios) < _MIN_COMPARED_BARS:
             continue
@@ -293,12 +345,12 @@ def calibrate(market: str, ticker: str, tf: str, layout_str: str,
         spread = sum(1 for r in ratios if abs(r / med - 1) <= _VOLUME_SPREAD) / len(ratios)
         if spread < _MIN_MATCH_SHARE:
             continue
-        cand = {"vol_col": vol_col, "vol_scale": med, "compared": len(common),
-                "_dist": abs(math.log(med))}
+        cand = {"layout": ",".join(layout), "vol_col": vol_col, "vol_scale": med,
+                "compared": len(common), "_dist": abs(math.log(med))}
         if best is None or cand["_dist"] < best["_dist"]:
             best = cand
     if best is None:
-        raise ArchiveError("no volume column of the file reproduces the API volume — refusing to import it")
+        raise ArchiveError("prices match, but no volume column of the file reproduces the API volume — refusing to import it")
     best.pop("_dist")
     return best
 
@@ -354,7 +406,7 @@ def import_series(
                                 rows=len(rows), note="no overlap with API data to verify against")
                     res["unverified"] += 1
                     continue
-                cal = {"layout": layout_str, "vol_col": found["vol_col"], "vol_scale": found["vol_scale"]}
+                cal = {"layout": found["layout"], "vol_col": found["vol_col"], "vol_scale": found["vol_scale"]}
                 conn.execute(
                     "INSERT OR REPLACE INTO import_calibration (market, ticker, tf, layout, vol_col, vol_scale, compared, at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -362,8 +414,8 @@ def import_series(
                 logger.info(f"[ARCHIVE] {ticker} {tf} verified on {found['compared']} bars: "
                             f"volume column {cal['vol_col']}, scale {cal['vol_scale']:.6g}")
             layout = cal["layout"].split(",")
-            if layout_str != cal["layout"]:
-                raise ArchiveError(f"column layout changed ({layout_str} vs {cal['layout']})")
+            if len(layout_str.split(",")) != len(layout):
+                raise ArchiveError(f"column count changed ({layout_str} vs {cal['layout']})")
             out = []
             for r in rows:
                 b = _bar_from_row(layout, r, cal["vol_col"])
