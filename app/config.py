@@ -285,6 +285,15 @@ TICKERS: List[str] = load_tickers()
 TIMEFRAMES = ["1h", "4h"]
 
 # =====================================================================
+# 🗄️  LOCAL CANDLE DATABASE (candles.py -> data/candles.db)
+# =====================================================================
+# Gate serves only the last 10 000 candles per timeframe (~7 days of 1m), so the bot
+# keeps its own growing copy of every closed bar for the scanned pairs.
+CANDLES_ENABLED = True
+CANDLES_TIMEFRAMES = ("1m", "1h", "4h", "1d")
+CANDLES_CYCLE_SECONDS = 600   # how often the collector tops up (a pass is 1 request per pair x timeframe)
+
+# =====================================================================
 # 🔧  FILTER TOGGLES (mirrors Pine Script input.bool)
 # 🆕 These used to be plain True constants hardcoded in the code — they
 # couldn't be turned off from the UI. Now, like HTF_BIAS/UT_HEIKIN_ASHI, they
