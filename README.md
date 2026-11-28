@@ -1,4 +1,4 @@
-# MUFCA Bot [AtomDC] v4.8.0
+# MUFCA Bot [AtomDC] v4.9.0
 
 A Discord trading signal bot for Gate.io (Spot & Futures). Scans BTC/USDT and ETH/USDT (and any custom pairs) across 1h and 4h timeframes, fires signals with adaptive TP/SL, and tracks trade outcomes.
 
@@ -37,6 +37,7 @@ A Discord trading signal bot for Gate.io (Spot & Futures). Scans BTC/USDT and ET
 - **TP obstacle cap** — the adaptive TP2 target is capped against the nearest *significant* S/R or Volume Profile level between entry and the raw target (an S/R level needs a minimum touch count to count; POC/VAH/VAL always count), but only if the cap still clears the minimum R:R — a weak or too-close level can never turn a good signal into a nonsensical target. Live-path only, deliberately not applied in the startup/manual backtest, so the adaptive TP training distribution isn't contaminated by its own capping policy. The raw (uncapped) target and the capping reason/level are both recorded alongside the executed trade
 - **Confidence scoring (`calc_confidence()`)** — a 0–100 informational score attached to every signal (regime/ATR/FRAMA/signal-confluence/HTF-bias/on-chain components, plus small ±5 `relative_strength`/`volume_profile` nudges from the two modules above), logged into signal history for later analysis. **Does not gate entry** — nothing in the codebase currently thresholds on this score; it exists so a new component's real predictive value can be checked against actual outcomes instead of assumed
 - **Raw-outcome tracking (`update_raw_outcome()`)** — continues measuring MFE/MAE for a closed trade for up to `MAX_HOLD_BARS` past its actual exit, independent of whatever TP/SL policy closed it. Exists because a trade's outcome is normally truncated the instant it closes, which makes any *change* to TP/SL policy partly self-referential (the "before" data already reflects the old policy) — raw MFE/MAE is a policy-free read of what the market actually did next, used to validate whether a policy change (or a new confidence component) is really an improvement
+- **Local candle database (`candles.py`, `!candles`)** — Gate returns at most 10 000 candles back for any timeframe (~7 days of 1m, ~14 months of 1h), so older data is lost unless kept. A background collector stores every closed `1m`/`1h`/`4h`/`1d` bar of the scanned pairs in `data/candles.db`, recording gaps instead of faking bars. Collection only for now: the signal scanner still reads candles straight from the exchange.
 - **Historical experiment tooling (`!components`, `!compsim`, `!tp1sim`, matching web dashboard controls)** — rather than waiting weeks for enough live signals to evaluate an idea, these dry-run a backtest against real historical OHLCV and report the same win-rate/PnL breakdown, split by track and market regime:
   - **`!components` / `!compsim`** — does `relative_strength`/`volume_profile` actually correlate with trade outcome, or just add noise? `!components` reads live signal history as it accumulates; `!compsim` replays real historical data (reconstructing both components point-in-time at each simulated entry) instead of waiting
   - **`!tp1sim`** — compares breakeven / quarter / half (current default) / three-quarter SL-after-TP1 policies against real history, tracking (and separately reporting) trades that reached TP1 but timed out before resolving either way, since a looser post-TP1 SL needs more bars to resolve than a tighter one and is otherwise silently under-counted relative to it
@@ -116,6 +117,7 @@ mufca-bot/
 │   ├── walk_forward.py        # Rolling walk-forward check of the filter tuner + audit of pinned filter sets (!walkfwd, /api/walkfwd)
 │   ├── smc.py                 # Smart Money Concepts: the !smcsim event study (sweeps, BOS/CHoCH, FVG vs. any-bar baseline) and the chart overlay of BOS/CHoCH lines and open FVGs; research / visual only
 │   ├── ai_filter.py           # Gemini "second opinion" on each new signal (informational only): market snapshot, request, verdict parsing, !aistats statistics
+│   ├── candles.py             # local candle database (candles.db): keeps every closed 1m/1h/4h/1d bar Gate serves, records gaps
 │   ├── storage.py             # SQLite storage (mufca.db): signal history + position snapshot, parameterized SQL only, one-time import from the old JSON files
 │   ├── shadow.py              # Shadow tracking of entries an Entry switch blocked (outcome replay, kept out of signals_history)
 │   ├── market_hours.py        # NYSE session state (pre / open / after-hours / closed, holidays, early closes) for the top-bar NYSE lamp
@@ -226,6 +228,7 @@ All files are stored in `/app/data/` — mount this path as a host volume to per
 | File | Purpose |
 |---|---|
 | `mufca.db` | SQLite database. Holds the signal history (MFE/MAE data for adaptive TP/SL), the active position snapshot, and the runtime-state documents that used to be separate JSON files: `shadow_signals`, `spread_history`, `filter_stats`, `derivatives_oi_baseline`, `onchain_baseline`, `onchain_baseline_ts`, `onchain_anomaly`, `onchain_bias_cache`, `closure_notified`, `devices`. Each old JSON file is imported automatically the first time its data is needed and kept as `*.migrated` (your rollback); the settings files below stay plain JSON |
+| `candles.db` | Separate SQLite database of closed candles (futures/spot, ticker, timeframe, open time) for every scanned pair on `1m`, `1h`, `4h`, `1d`. Gate serves only the last 10 000 candles per timeframe (~7 days of 1m), so the bot keeps its own growing copy: a collector tops it up every 10 minutes (`CANDLES_CYCLE_SECONDS`), never stores a still-forming bar, and records any missing range in a `gaps` table instead of inventing data. Kept out of the history backups. `!candles` shows what is stored. Disable with `CANDLES_ENABLED = False` |
 | `mode.json` | Spot / Futures mode |
 | `htf_bias.json` | Active HTF timeframe |
 | `ut_ha.json` | UT Bot Heikin Ashi toggle |

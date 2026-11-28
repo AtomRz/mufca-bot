@@ -10,6 +10,7 @@ from typing import Optional, Dict
 import ccxt
 
 import config as _cfg
+import candles
 import storage
 from config import (
     DISCORD_TOKEN,
@@ -205,6 +206,7 @@ def _save_closure_notified(notified: dict):
 # idempotent function so main.py can call it directly when Discord is off,
 # while on_ready still calls it the normal way when Discord is on.
 _engine_started = False
+_candles_task: Optional[asyncio.Task] = None  # reference kept so the task is not garbage-collected
 
 async def ensure_engine_started():
     global _engine_started, _exchange_ref
@@ -229,6 +231,9 @@ async def ensure_engine_started():
 
     _engine_started = True
     _exchange_ref = exchange
+    # keeps its own copy of every closed candle (the exchange only serves the last 10 000 per timeframe)
+    global _candles_task
+    _candles_task = asyncio.create_task(candles.run_collector())
     asyncio.create_task(startup_sequence(exchange))
 
 

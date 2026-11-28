@@ -58,6 +58,7 @@ from signals import (
 import filter_stats
 import history_backup
 import history_tools
+import candles
 import storage
 import volume_gate
 import smc
@@ -569,6 +570,23 @@ async def backups_cmd(ctx):
     if len(metas) > 15:
         lines.append(f"…and {len(metas) - 15} older (see the web Backup tab)")
     lines.append("Restore: `!restore <id>`")
+    await _send_long(ctx, "\n".join(lines))
+
+
+@core.bot.command(name="candles")
+async def candles_cmd(ctx):
+    """Status of the local candle database: bars stored per pair/timeframe, the span, and gaps."""
+    rows = candles.coverage()
+    if not rows:
+        await ctx.send("🗄️ The candle database is empty — the collector fills it a few seconds after start-up "
+                       "(first pass pulls everything Gate still serves).")
+        return
+    lines = [f"**🗄️ Candle database** ({candles.db_size_bytes() / 1_048_576:.1f} MB)"]
+    for r in rows:
+        first = datetime.fromtimestamp(r["first_ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+        last = datetime.fromtimestamp(r["last_ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+        gaps = f" · ⚠️ {r['gaps']} gap(s)" if r["gaps"] else ""
+        lines.append(f"`{r['ticker']} {r['tf']}` ({r['market']}): {r['bars']:,} bars · {first} → {last} UTC{gaps}")
     await _send_long(ctx, "\n".join(lines))
 
 
