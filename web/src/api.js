@@ -193,8 +193,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, tolerance_bars: toleranceBars }),
     }),
-  applyReconcile: (applyId, fill, backfill) =>
-    request('/api/history/reconcile/apply', { method: 'POST', body: JSON.stringify({ apply_id: applyId, fill, backfill }) }),
+  applyReconcile: (applyId, fill, backfill, prune = false) =>
+    request('/api/history/reconcile/apply', { method: 'POST', body: JSON.stringify({ apply_id: applyId, fill, backfill, prune }) }),
   runCompFill: ({ ticker, tf, numBars = 6000, apply = false } = {}) =>
     request('/api/history/compfill', {
       method: 'POST',

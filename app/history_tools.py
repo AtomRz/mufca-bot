@@ -207,7 +207,7 @@ def reconcile_slot(
     slot = (history.get(ticker) or {}).get(tf) or {}
     cov = coverage or {}
     out: Dict[str, Any] = {"ticker": ticker, "tf": tf, "rows": [], "missed": [], "older": [],
-                           "extra": [], "changed": [], "_fill": {}, "_backfill": {}}
+                           "extra": [], "changed": [], "_fill": {}, "_backfill": {}, "_stale": {}}
 
     tracks = sorted({t.get("track", "a") for t in bt_trades} |
                     {r.get("track", "a") for side in ("long", "short") for r in slot.get(side, []) or []})
@@ -219,6 +219,7 @@ def reconcile_slot(
         window_start = real[0][0] if real else None
         fill: List[Dict] = []
         backfill: List[Dict] = []
+        stale_keys: List[Tuple[str, int]] = []
 
         for track in tracks:
             bt = sorted((t for t in bt_trades if t["side"] == side and t.get("track", "a") == track),
@@ -245,6 +246,8 @@ def reconcile_slot(
                     continue
                 if src in BACKTEST_SOURCES:
                     stale += 1
+                    if r.get("exit_type") not in (None, "open"):
+                        stale_keys.append((track, ts))
                 else:
                     live_only += 1
                 if len(out["extra"]) < sample:
@@ -278,6 +281,7 @@ def reconcile_slot(
         out["stored_total_" + side] = len(stored)
         out["_fill"][side] = fill
         out["_backfill"][side] = backfill
+        out["_stale"][side] = stale_keys
     return out
 
 
@@ -300,6 +304,39 @@ def _insert_chronological(records: List[Dict], rec: Dict) -> None:
             records.insert(i, rec)
             return
     records.append(rec)
+
+
+def prune_stale(history: Dict, slot_report: Dict[str, Any]) -> int:
+    """Removes the backtest-origin records the audit found "stale" (the current logic no longer
+    produces them) from `history` IN PLACE; returns how many were removed. Only closed
+    records whose source is a backtest one are ever removed - live records, open trades and
+    anything not found stale by the audit stay. Each stale record is identified by
+    (track, timestamp) as the audit saw it and re-checked against `history` as it is now,
+    so a record that changed since the audit is left alone."""
+    ticker, tf = slot_report["ticker"], slot_report["tf"]
+    removed = 0
+    for side in ("long", "short"):
+        todo: Dict[Tuple[str, int], int] = {}
+        for key in (slot_report.get("_stale") or {}).get(side, []):
+            todo[key] = todo.get(key, 0) + 1
+        if not todo:
+            continue
+        lst = ((history.get(ticker) or {}).get(tf) or {}).get(side)
+        if not isinstance(lst, list):
+            continue
+        keep_list = []
+        for r in lst:
+            if isinstance(r, dict):
+                ts = record_ts_ms(r)
+                key = (r.get("track", "a"), ts)
+                if (todo.get(key, 0) > 0 and classify_record_source(r)[0] in BACKTEST_SOURCES
+                        and r.get("exit_type") not in (None, "open")):
+                    todo[key] -= 1
+                    removed += 1
+                    continue
+            keep_list.append(r)
+        lst[:] = keep_list
+    return removed
 
 
 def merge_missing(history: Dict, slot_report: Dict[str, Any], keep: int,
