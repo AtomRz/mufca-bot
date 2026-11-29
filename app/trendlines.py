@@ -71,7 +71,19 @@ DEFAULTS: Dict[str, float] = {
 MIN_BARS = 60  # fewer closed bars than this: nothing is computed
 
 EMA_PERIODS = (50, 200)
-EMA_WARMUP_BARS = 400      # extra daily bars fetched beyond the displayed ones (EMA 200 settling, NWE window)
+EMA_WARMUP_BARS = 400      # extra bars fetched beyond the displayed ones (EMA 200 settling, NWE window)
+
+# Timeframes the web TA tab can show. Seconds per bar is used by the UI to extend the time axis for projections.
+TA_TIMEFRAMES: Dict[str, int] = {"4h": 4 * 3600, "1d": 86400, "1w": 7 * 86400}
+# Per-timeframe overrides on top of DEFAULTS / config TA_* (1d = the tuned baseline, nothing overridden).
+# 1w has few bars (a 240-bar lookback would be 4.6 years), so its geometry windows are shortened. These are
+# starting values, not fitted ones.
+TF_PARAMS: Dict[str, Dict[str, float]] = {
+    "4h": {},
+    "1d": {},
+    "1w": {"pivot_n": 3, "lookback": 156, "min_span": 6, "max_stale": 26, "min_pattern_bars": 12,
+           "max_pivots": 10, "flag_max_bars": 12, "pole_bars": 6, "project_bars": 12},
+}
 
 # Nadaraya-Watson Envelope (LuxAlgo-style): Gaussian kernel regression of the closes, bands = fit +/- mult x MAE.
 NWE = {"h": 8.0, "mult": 3.0, "window": 500, "mae_min": 100}   # defaults; the live values come from config (NWE_*)
@@ -589,22 +601,25 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
-async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300) -> Dict:
-    """Everything the web TA tab needs from one daily OHLCV fetch: candles (the forming bar is
-    included, flagged), trend lines + pattern (closed bars only) and daily S/R for context."""
+async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: str = "1d") -> Dict:
+    """Everything the web TA tab needs from one OHLCV fetch on timeframe `tf` (4h / 1d / 1w): candles
+    (the forming bar is included, flagged), trend lines + pattern (closed bars only) and S/R for context."""
+    if tf not in TA_TIMEFRAMES:
+        raise ValueError(f"timeframe must be one of {list(TA_TIMEFRAMES)}")
     from utils import fetch_bars, parse_ohlcv, validate_dataframe  # lazy: keeps analyze() importable without ccxt
     from market_structure import calc_support_resistance
 
     params = params_from_config(cfg)
+    params.update(TF_PARAMS.get(tf, {}))
     nwe_window = int(getattr(cfg, "NWE_WINDOW", None) or NWE["window"])
     fetch_limit = max(int(params["lookback"]) + 120, candles_limit + max(EMA_WARMUP_BARS, nwe_window - 100))
-    bars = await fetch_bars(exchange, symbol, "1d", limit=fetch_limit)
+    bars = await fetch_bars(exchange, symbol, tf, limit=fetch_limit)
     df = parse_ohlcv(bars)
     if not validate_dataframe(df, min_rows=MIN_BARS + 1):
-        raise ValueError(f"Not enough daily data for {symbol}")
+        raise ValueError(f"Not enough {tf} data for {symbol}")
 
-    closed = df.iloc[:-1].reset_index(drop=True)      # the last row is the still-forming daily bar
-    ta = analyze_cached(symbol, closed, **params)
+    closed = df.iloc[:-1].reset_index(drop=True)      # the last row is the still-forming bar
+    ta = analyze_cached(f"{symbol}|{tf}", closed, **params)
 
     sr = calc_support_resistance(
         closed, pivot_window=cfg.SR_PIVOT_WINDOW, max_levels=cfg.SR_MAX_LEVELS,
@@ -636,7 +651,8 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300) -> D
     ]
     return {
         "symbol": symbol,
-        "timeframe": "1d",
+        "timeframe": tf,
+        "bar_seconds": TA_TIMEFRAMES[tf],
         "as_of": int(closed["timestamp"].iloc[-1] // 1000),
         "candles": candles,
         "lines": ta["lines"],

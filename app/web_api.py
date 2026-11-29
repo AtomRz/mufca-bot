@@ -1436,21 +1436,23 @@ async def chart(ticker: str, tf: str, limit: int = 200, track: str = "a"):
 
 
 @app.get("/api/ta")
-async def ta(ticker: str, limit: int = 300):
-    """Web "TA" tab: daily candles + automatic trend lines + the forming pattern (trendlines.py).
+async def ta(ticker: str, limit: int = 300, tf: str = "1d"):
+    """Web "TA" tab: candles (4h / 1d / 1w) + automatic trend lines + the forming pattern (trendlines.py).
     Informational only - nothing in the signal path reads this."""
     ticker = unquote(ticker).upper().strip()
     if ticker not in _cfg.TICKERS:
         raise HTTPException(404, f"{ticker} is not tracked")
     if not (60 <= limit <= 600):
         raise HTTPException(400, "limit must be between 60 and 600")
+    if tf not in trendlines.TA_TIMEFRAMES:
+        raise HTTPException(400, f"tf must be one of {list(trendlines.TA_TIMEFRAMES)}")
 
     exchange = core._exchange_ref
     if exchange is None:
         raise HTTPException(503, "The bot hasn't connected to the exchange yet, try again in a few seconds")
 
     try:
-        return await trendlines.get_ta_data(exchange, ticker, _cfg, candles_limit=limit)
+        return await trendlines.get_ta_data(exchange, ticker, _cfg, candles_limit=limit, tf=tf)
     except ValueError as e:
         raise HTTPException(422, str(e))
 
