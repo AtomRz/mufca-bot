@@ -766,13 +766,11 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
             </button>
           ))}
         </div>
-        <div className="seg">
+        <select className="seg-select" value={tf} onChange={(e) => onTfChange?.(e.target.value)} aria-label={t('Timeframe')}>
           {(timeframes && timeframes.length ? timeframes : TIMEFRAMES).map((x) => (
-            <button key={x} className={tf === x ? 'active' : ''} onClick={() => onTfChange?.(x)}>
-              {x}
-            </button>
+            <option key={x} value={x}>{x}</option>
           ))}
-        </div>
+        </select>
         <div className="seg">
           {['a', 'u'].map((x) => (
             <button key={x} className={track === x ? 'active' : ''} onClick={() => setTrack(x)}>
