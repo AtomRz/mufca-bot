@@ -307,8 +307,8 @@ export default function App() {
         <ShockLamp shock={shock} onClick={() => setTab('status')} />
         <ShadowLamp shadow={shadow} onClick={() => setTab('insights')} />
         <div className="spacer" />
-        <NotificationsBell items={notifs} lastSeenId={lastSeenId} onSeen={markSeen} onOpen={openNotif} />
         {chartLoading && <span className="conn-label" style={{ color: 'var(--accent)' }}>{t('loading…')}</span>}
+        <NotificationsBell items={notifs} lastSeenId={lastSeenId} onSeen={markSeen} onOpen={openNotif} />
         <span className="conn-label">
           {connStatus === 'connected' ? t('live') : t(connStatus)}
         </span>
