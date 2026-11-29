@@ -9,7 +9,7 @@ import { useI18n } from '../i18n'
  *
  * Text is built here from the structured fields, so it follows the UI language.
  */
-const ICONS = { signal: '📈', tp1_hit: '🎯', trade_closed: '🏁', market_shock: '⚡', onchain_anomaly: '🚨', ai_reject: '🤖', collector_stalled: '🕯️', candle_gaps: '🕳️', backup_failed: '💾' }
+const ICONS = { signal: '📈', tp1_hit: '🎯', trade_closed: '🏁', market_shock: '⚡', onchain_anomaly: '🚨', ai_reject: '🤖', ai_verdict: '🤖', collector_stalled: '🕯️', candle_gaps: '🕳️', backup_failed: '💾' }
 
 export function describe(n, t) {
   const d = n.data || {}
@@ -30,6 +30,10 @@ export function describe(n, t) {
       return { title: t('On-chain anomaly: {x}', { x: d.exchange || '' }).replace(/\s+/g, ' ').trim(), sub: typeof d.change_pct === 'number' ? `${d.change_pct > 0 ? '+' : ''}${d.change_pct.toFixed(1)}% ETH` : '', tone: 'warn' }
     case 'ai_reject':
       return { title: t('AI rejected: {pair} {side}', { pair, side }), sub: typeof d.confidence === 'number' ? `${d.confidence}%${d.news_risk ? ` · ${t('news risk')}: ${d.news_risk}` : ''}` : '', tone: 'warn' }
+    case 'ai_verdict': {
+      const label = d.verdict === 'approve' ? t('AI approved: {pair} {side}', { pair, side }) : t('AI neutral: {pair} {side}', { pair, side })
+      return { title: label, sub: typeof d.confidence === 'number' ? `${d.confidence}%${d.news_risk && d.news_risk !== 'unknown' ? ` · ${t('news risk')}: ${d.news_risk}` : ''}` : '', tone: d.verdict === 'approve' ? n.side : '' }
+    }
     case 'collector_stalled':
       return { title: t('Candle collector is not collecting'), sub: t('{failed}/{total} series failed, 3 cycles in a row', { failed: d.failed ?? '?', total: d.total ?? '?' }), tone: 'warn' }
     case 'candle_gaps':

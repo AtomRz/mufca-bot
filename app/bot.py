@@ -679,9 +679,13 @@ async def _run_ai_verdict(exchange, message, embed, ticker, tf, sig_type, price,
         except Exception as ws_err:
             logger.warning(f"[WS] broadcast failed: {ws_err}")
 
-        if status == "ok" and ai.get("verdict") == "reject":
-            await _notify_web("ai_reject", ticker, tf, side, track, sig_type=sig_type, price=price,
-                              confidence=ai.get("confidence"), news_risk=ai.get("news_risk"))
+        if status == "ok":
+            # reject keeps its own kind (warn tone); approve / neutral go out as "ai_verdict"
+            # so the bell shows every verdict, like the Discord embed does.
+            kind = "ai_reject" if ai.get("verdict") == "reject" else "ai_verdict"
+            await _notify_web(kind, ticker, tf, side, track, sig_type=sig_type, price=price,
+                              verdict=ai.get("verdict"), confidence=ai.get("confidence"),
+                              news_risk=ai.get("news_risk"))
 
         if status == "ok":
             logger.info(f"[AI] {ticker} {tf} {sig_type.strip()} -> {ai['verdict']} ({ai['confidence']}%), "
