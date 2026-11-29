@@ -4,6 +4,19 @@ import { useTheme } from '../theme'
 import { api } from '../api'
 import { useI18n } from '../i18n'
 
+
+const BARS_OPTIONS = [100, 200, 300, 500, 1000, 2000]
+
+function readPref(key, allowed, fallback) {
+  try {
+    const v = localStorage.getItem(key)
+    return v !== null && allowed.map(String).includes(v) ? v : fallback
+  } catch { return fallback }
+}
+function writePref(key, value) {
+  try { localStorage.setItem(key, String(value)) } catch { /* private mode: not remembered */ }
+}
+
 const TIMEFRAMES = ['1h', '4h']
 
 export const DEFAULT_COLORS = {
@@ -95,8 +108,11 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
   const zonesDataRef = useRef(null) // 🆕 latest { demand, supply } for on-demand label redraw
   const smcLabelsRef = useRef(null) // 🆕 latest { breaks: [...], fvgs: [...] } label anchors for the SMC overlay
   const lastSelectionKeyRef = useRef(null) // 🆕 only changes on ticker/tf/track change
-  const [track, setTrack] = useState('a')
-  const [barsLimit, setBarsLimit] = useState(100)
+  // 🆕 remembered per device (localStorage), so leaving the tab / reloading keeps the choice
+  const [track, setTrack] = useState(() => readPref('mufca.chartTrack', ['a', 'u'], 'a'))
+  const [barsLimit, setBarsLimit] = useState(() => Number(readPref('mufca.chartBars', BARS_OPTIONS, 100)))
+  useEffect(() => { writePref('mufca.chartTrack', track) }, [track])
+  useEffect(() => { writePref('mufca.chartBars', barsLimit) }, [barsLimit])
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const requestIdRef = useRef(0) // 🆕 to ignore stale responses (race condition fix)
@@ -765,7 +781,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
           ))}
         </div>
         <select value={barsLimit} onChange={(e) => setBarsLimit(Number(e.target.value))} aria-label={t('Bars')}>
-          {[100, 200, 300, 500, 1000, 2000].map((n) => (
+          {BARS_OPTIONS.map((n) => (
             <option key={n} value={n}>{t('{n} bars', { n })}</option>
           ))}
         </select>
