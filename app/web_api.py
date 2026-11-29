@@ -1843,22 +1843,23 @@ class ReconcileApplyIn(BaseModel):
     apply_id: str
     fill: bool = False       # add the signals missing INSIDE the stored window
     backfill: bool = False   # add the signals older than the oldest stored record
+    prune: bool = False      # remove the stale backtest records (done first)
 
 
 @app.post("/api/history/reconcile/apply")
 async def apply_reconcile(body: ReconcileApplyIn):
-    """Adds the signals found by the audit `apply_id` to the history. Add-only:
-    nothing stored is removed or changed, a "pre-fill"/"pre-backfill" safety backup is
-    taken first, and each side list stays within the stored-history limit
+    """Applies the audit `apply_id` to the history: adds the missed/older signals and/or
+    (prune) removes the stale backtest records first. Live records are never removed. A
+    "pre-fill"/"pre-backfill"/"pre-prune" safety backup is taken first, and each side list stays within the stored-history limit
     (signal_history_keep) - the newest signals go in first when it does not fit."""
     from signals import apply_history_reconcile
     try:
-        result = apply_history_reconcile(body.apply_id, body.fill, body.backfill)
+        result = apply_history_reconcile(body.apply_id, body.fill, body.backfill, body.prune)
     except ValueError as e:
         raise HTTPException(409, str(e))
     except history_backup.BackupError as e:
         raise HTTPException(500, f"Safety backup failed, nothing changed: {e}")
-    if result["added"]:
+    if result["added"] or result["pruned"]:
         await broadcast_event({"type": "history_changed"})
     return result
 

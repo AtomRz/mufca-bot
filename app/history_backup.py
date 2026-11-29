@@ -8,7 +8,7 @@ One backup = two small files in config.HISTORY_BACKUP_DIR:
 Kinds:
     manual        made by the user (Backup tab / !backup) - never deleted automatically
     auto          periodic / on start (skipped when nothing changed since the last backup)
-    pre-restore, pre-fill, pre-backfill, pre-tag, pre-reset, pre-delete
+    pre-restore, pre-fill, pre-backfill, pre-prune, pre-tag, pre-reset, pre-delete
                   safety copies taken right before an operation that changes history
 Everything except "manual" is rotated: only the newest HISTORY_BACKUP_KEEP_AUTO stay.
 
@@ -37,7 +37,7 @@ import history_tools
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("manual", "auto", "pre-restore", "pre-fill", "pre-backfill", "pre-tag", "pre-dedupe", "pre-sort", "pre-rawfill", "pre-compfill", "pre-reset", "pre-delete")
+KINDS = ("manual", "auto", "pre-restore", "pre-fill", "pre-backfill", "pre-prune", "pre-tag", "pre-dedupe", "pre-sort", "pre-rawfill", "pre-compfill", "pre-reset", "pre-delete")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,100}$")
 _FORMAT = 1
 

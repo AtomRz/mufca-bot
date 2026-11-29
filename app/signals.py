@@ -3052,10 +3052,12 @@ async def run_history_reconcile(exchange: ccxt.Exchange, tickers: List[str], tfs
     }
 
 
-def apply_history_reconcile(apply_id: str, do_fill: bool, do_backfill: bool) -> Dict:
+def apply_history_reconcile(apply_id: str, do_fill: bool, do_backfill: bool, do_prune: bool = False) -> Dict:
     """Adds the signals found by the audit `apply_id` to signals_history.json:
     do_fill = those missing INSIDE the stored window, do_backfill = those older than
-    its start. Add-only (nothing stored is removed or changed) and capped by
+    its start; do_prune = REMOVE the stale backtest records (the ones the current logic no
+    longer produces; live records are never touched) - done first, so the room it frees
+    counts for the additions. Without do_prune it is add-only, and additions are capped by
     config.history_keep(). A safety backup of the history is taken first - if that
     fails nothing is written. Synchronous on purpose: no await between reading the
     history and saving it, so the scanner cannot interleave.
@@ -3063,8 +3065,8 @@ def apply_history_reconcile(apply_id: str, do_fill: bool, do_backfill: bool) -> 
     Raises ValueError for a stale/unknown apply_id."""
     import history_tools
     import history_backup
-    if not (do_fill or do_backfill):
-        raise ValueError("nothing selected: choose fill and/or backfill")
+    if not (do_fill or do_backfill or do_prune):
+        raise ValueError("nothing selected: choose fill, backfill and/or prune")
     cache = _RECONCILE_CACHE
     if not cache or cache.get("id") != apply_id:
         raise ValueError("This audit is no longer available - run the audit again")
@@ -3073,17 +3075,21 @@ def apply_history_reconcile(apply_id: str, do_fill: bool, do_backfill: bool) -> 
         raise ValueError("This audit is older than an hour - run it again")
 
     pre = history_backup.create_backup(
-        "pre-fill" if do_fill else "pre-backfill",
-        f"before {'fill' if do_fill else ''}{' + ' if do_fill and do_backfill else ''}{'backfill' if do_backfill else ''} of audit {apply_id}")
+        "pre-prune" if do_prune else ("pre-fill" if do_fill else "pre-backfill"),
+        f"before {'prune' if do_prune else ''}{' + ' if do_prune and (do_fill or do_backfill) else ''}"
+        f"{'fill' if do_fill else ''}{' + ' if do_fill and do_backfill else ''}{'backfill' if do_backfill else ''} of audit {apply_id}")
     history = load_signals_history()
     keep = _cfg.history_keep()
+    pruned = sum(history_tools.prune_stale(history, sl) for sl in cache["slots"]) if do_prune else 0
     results = [history_tools.merge_missing(history, sl, keep, do_fill, do_backfill) for sl in cache["slots"]]
     added = sum(r["filled"] + r["backfilled"] for r in results)
-    if added:
+    if added or pruned:
         save_signals_history(history)
-    _RECONCILE_CACHE.clear()
-    logger.info(f"[RECONCILE] applied audit {apply_id}: {added} signals added (backup {pre['id']})")
+    if do_fill or do_backfill:
+        _RECONCILE_CACHE.clear()      # a prune-only apply leaves the audit usable for the additions
+    logger.info(f"[RECONCILE] applied audit {apply_id}: {pruned} stale removed, {added} signals added (backup {pre['id']})")
     return {
+        "pruned": pruned,
         "added": added,
         "filled": sum(r["filled"] for r in results),
         "backfilled": sum(r["backfilled"] for r in results),

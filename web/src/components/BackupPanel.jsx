@@ -9,6 +9,7 @@ const KIND_LABEL = {
   'pre-restore': 'before restore',
   'pre-fill': 'before fill',
   'pre-backfill': 'before backfill',
+  'pre-prune': 'before pruning stale records',
   'pre-tag': 'before tagging',
   'pre-dedupe': 'before dedupe',
   'pre-sort': 'before sort',
@@ -456,12 +457,15 @@ function AuditSection({ pairs, timeframes, config, onConfigChanged, onHistoryCha
     sim.start(() => api.runReconcile({ ticker, tf, numBars }))
   }
 
-  const apply = async (fill, backfill) => {
+  const apply = async (fill, backfill, prune = false) => {
+    if (prune && !window.confirm(t('Remove {n} stale backtest record(s) from the history? Live records are never removed; a safety backup is taken first.', { n: tot.stale_backtest }))) return
     setApplying(true); setNotice(null)
     try {
-      const r = await api.applyReconcile(result.apply_id, fill, backfill)
-      setApplied(true)
-      const parts = [t('Added {added} signal(s): {filled} fill + {backfilled} backfill. Safety backup: {id}.', { added: r.added, filled: r.filled, backfilled: r.backfilled, id: r.backup_id })]
+      const r = await api.applyReconcile(result.apply_id, fill, backfill, prune)
+      setApplied(!(prune && !fill && !backfill))      // a prune-only apply leaves the audit usable for the additions
+      const parts = []
+      if (prune) parts.push(t('Removed {n} stale record(s).', { n: r.pruned }))
+      parts.push(t('Added {added} signal(s): {filled} fill + {backfilled} backfill. Safety backup: {id}.', { added: r.added, filled: r.filled, backfilled: r.backfilled, id: r.backup_id }))
       if (r.no_room) parts.push(t('{n} more did not fit ({keep} stored per side) — raise the limit below and run the audit again.', { n: r.no_room, keep: r.keep }))
       if (r.already_there) parts.push(t('{n} were already stored.', { n: r.already_there }))
       setNotice({ text: parts.join(' ') })
@@ -564,6 +568,13 @@ function AuditSection({ pairs, timeframes, config, onConfigChanged, onHistoryCha
             </button>
             <button className="btn" onClick={() => apply(true, true)} disabled={applying || applied || !(tot.missed || tot.older)}>
               {t('Add both')}
+            </button>
+            <button className="btn" onClick={() => apply(false, false, true)} disabled={applying || applied || !tot.stale_backtest}
+                    title={t('Removes closed backtest records the current logic no longer produces; live records stay')}>
+              {t('Remove {n} stale', { n: tot.stale_backtest })}
+            </button>
+            <button className="btn" onClick={() => apply(true, true, true)} disabled={applying || applied || !(tot.stale_backtest || tot.missed || tot.older)}>
+              {t('Rebuild: remove stale + add both')}
             </button>
             {applied && <span style={small}>{t('Applied — run the audit again to see the new state.')}</span>}
           </div>

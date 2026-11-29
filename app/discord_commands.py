@@ -768,6 +768,8 @@ async def btaudit_cmd(ctx, ticker: str = "", tf: str = "", num_bars: int = 6000)
                 lines.append(f"`!btfill backfill yes` adds the OLDER ones — needs room: {report['keep']} records are stored per side "
                              f"(`!tpconfig keep N` raises it; the training window does not change).")
             lines.append("Add-only, a safety backup is taken first. The audit stays available for 1 hour.")
+        if tot["stale_backtest"]:
+            lines.append(f"`!btprune yes` REMOVES the {tot['stale_backtest']} stale backtest record(s) (`!btprune all yes` also adds the missed/older ones).")
         else:
             lines.append("Nothing to add.")
         lines.append("Note: live records differ from a backtest by design (spread/derivatives gates, intrabar check, exact entry moment) — "
@@ -776,6 +778,49 @@ async def btaudit_cmd(ctx, ticker: str = "", tf: str = "", num_bars: int = 6000)
     except Exception as e:
         logger.error(f"btaudit command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
+
+
+@core.bot.command(name="btprune")
+async def btprune_cmd(ctx, *args: str):
+    """!btprune [fill|backfill|all] [yes] - REMOVES the stale backtest records the last !btaudit found
+    (stored backtest signals the current logic no longer produces); with fill/backfill/all it also
+    adds the missed/older ones in the same step (rebuild). Live records are never removed.
+    Preview without `yes`; a safety backup is taken first."""
+    words = [a.lower() for a in args]
+    confirm = "yes" in words
+    what = next((w for w in words if w in ("fill", "backfill", "all")), "")
+    if any(w not in ("fill", "backfill", "all", "yes") for w in words):
+        await ctx.send("Usage: `!btprune [fill|backfill|all] [yes]` — run `!btaudit` first.")
+        return
+    cache = _RECONCILE_CACHE
+    if not cache:
+        await ctx.send("❌ No audit available — run `!btaudit` first (an audit stays valid for 1 hour).")
+        return
+    do_fill, do_backfill = what in ("fill", "all"), what in ("backfill", "all")
+    stale = sum(len(keys) for sl in cache["slots"] for keys in (sl.get("_stale") or {}).values())
+    missed = sum(r["missed"] for sl in cache["slots"] for r in sl["rows"])
+    older = sum(r["older"] for sl in cache["slots"] for r in sl["rows"])
+    if confirm is False:
+        await ctx.send(f"This REMOVES {stale} stale backtest record(s) (closed backtest-origin signals the current logic no longer "
+                       f"produces; live records stay) and adds {missed if do_fill else 0} missed + {older if do_backfill else 0} older. "
+                       f"A safety backup is taken first.\nTo confirm: `!btprune {what + ' ' if what else ''}yes`")
+        return
+    try:
+        res = apply_history_reconcile(cache.get("id"), do_fill, do_backfill, True)
+    except ValueError as e:
+        await ctx.send(f"❌ {e}")
+        return
+    except Exception as e:
+        logger.error(f"btprune command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Nothing changed: {e}")
+        return
+    msg = (f"✅ Removed **{res['pruned']}** stale record(s), added **{res['added']}** "
+           f"({res['filled']} fill + {res['backfilled']} backfill). Safety backup: `{res['backup_id']}`.")
+    if res["no_room"]:
+        msg += f"\n⚠️ {res['no_room']} more did not fit ({res['keep']} stored per side) — `!tpconfig keep N` raises the limit."
+    if not (do_fill or do_backfill):
+        msg += "\nThe audit is still valid: `!btfill all yes` adds the missed/older signals."
+    await ctx.send(msg)
 
 
 @core.bot.command(name="btfill")
