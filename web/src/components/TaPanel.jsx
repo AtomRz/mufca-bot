@@ -417,13 +417,11 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   return (
     <div>
       <div className="chart-toolbar">
-        <div className="seg">
+        <select className="seg-select" value={ticker || ''} onChange={(e) => setTicker(e.target.value)} aria-label={t('Pair')}>
           {(pairs || []).map((p) => (
-            <button key={p} className={ticker === p ? 'active' : ''} onClick={() => setTicker(p)}>
-              {p}
-            </button>
+            <option key={p} value={p}>{p}</option>
           ))}
-        </div>
+        </select>
         <select className="seg-select" value={tf} onChange={(e) => pickTf(e.target.value)} aria-label={t('Timeframe')}>
           {TFS.map((v) => (
             <option key={v} value={v}>{v}</option>

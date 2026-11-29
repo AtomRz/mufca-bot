@@ -759,25 +759,21 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
   return (
     <div>
       <div className="chart-toolbar">
-        <div className="seg">
+        <select className="seg-select" value={ticker || ''} onChange={(e) => onTickerChange?.(e.target.value)} aria-label={t('Pair')}>
           {(pairs || []).map((p) => (
-            <button key={p} className={ticker === p ? 'active' : ''} onClick={() => onTickerChange?.(p)}>
-              {p}
-            </button>
+            <option key={p} value={p}>{p}</option>
           ))}
-        </div>
+        </select>
         <select className="seg-select" value={tf} onChange={(e) => onTfChange?.(e.target.value)} aria-label={t('Timeframe')}>
           {(timeframes && timeframes.length ? timeframes : TIMEFRAMES).map((x) => (
             <option key={x} value={x}>{x}</option>
           ))}
         </select>
-        <div className="seg">
+        <select className="seg-select" value={track} onChange={(e) => setTrack(e.target.value)} aria-label={t('Track')}>
           {['a', 'u'].map((x) => (
-            <button key={x} className={track === x ? 'active' : ''} onClick={() => setTrack(x)}>
-              {x === 'a' ? 'Andean' : 'UT Bot'}
-            </button>
+            <option key={x} value={x}>{x === 'a' ? 'Andean' : 'UT Bot'}</option>
           ))}
-        </div>
+        </select>
         <select className="seg-select" value={barsLimit} onChange={(e) => setBarsLimit(Number(e.target.value))} aria-label={t('Bars')}>
           {BARS_OPTIONS.map((n) => (
             <option key={n} value={n}>{t('{n} bars', { n })}</option>
