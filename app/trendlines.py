@@ -81,7 +81,10 @@ TA_TIMEFRAMES: Dict[str, int] = {"4h": 4 * 3600, "1d": 86400, "1w": 7 * 86400}
 TF_PARAMS: Dict[str, Dict[str, float]] = {
     "4h": {},
     "1d": {},
-    "1w": {"pivot_n": 3, "lookback": 156, "min_span": 6, "max_stale": 26, "min_pattern_bars": 12,
+    # min_touches 2: a weekly chart has too few pivots for 3 to sit on one line after a tidy peak (the highs of a
+    # fall are convex, not straight), so the strict 3-touch rule left the upper line empty. Candidates are ranked by
+    # touch count, so a 3-touch line still wins whenever one exists.
+    "1w": {"pivot_n": 3, "lookback": 156, "min_span": 6, "max_stale": 26, "min_pattern_bars": 12, "min_touches": 2,
            "max_pivots": 10, "flag_max_bars": 12, "pole_bars": 6, "project_bars": 12},
 }
 
