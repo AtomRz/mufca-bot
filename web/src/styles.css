@@ -680,6 +680,38 @@ table.data-table tbody tr:hover .row-delete-btn {
   color: var(--accent);
 }
 
+/* dropdown that matches the .seg button group (e.g. the Chart tab's bar count) */
+select.seg-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--accent-dim);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--accent) 50%),
+    linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--accent);
+  padding: 6px 28px 6px 12px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  line-height: normal;
+  cursor: pointer;
+}
+select.seg-select:hover {
+  border-color: var(--accent);
+}
+select.seg-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+select.seg-select option {
+  background: var(--bg-panel-raised);
+  color: var(--text);
+}
+
 .chart-wrap {
   position: relative;
 }

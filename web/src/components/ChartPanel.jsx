@@ -780,7 +780,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
             </button>
           ))}
         </div>
-        <select value={barsLimit} onChange={(e) => setBarsLimit(Number(e.target.value))} aria-label={t('Bars')}>
+        <select className="seg-select" value={barsLimit} onChange={(e) => setBarsLimit(Number(e.target.value))} aria-label={t('Bars')}>
           {BARS_OPTIONS.map((n) => (
             <option key={n} value={n}>{t('{n} bars', { n })}</option>
           ))}
