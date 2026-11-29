@@ -417,18 +417,16 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   return (
     <div>
       <div className="chart-toolbar">
-        <div className="seg">
+        <select className="seg-select" value={ticker || ''} onChange={(e) => setTicker(e.target.value)} aria-label={t('Pair')}>
           {(pairs || []).map((p) => (
-            <button key={p} className={ticker === p ? 'active' : ''} onClick={() => setTicker(p)}>
-              {p}
-            </button>
+            <option key={p} value={p}>{p}</option>
           ))}
-        </div>
-        <div className="seg">
+        </select>
+        <select className="seg-select" value={tf} onChange={(e) => pickTf(e.target.value)} aria-label={t('Timeframe')}>
           {TFS.map((v) => (
-            <button key={v} className={tf === v ? 'active' : ''} onClick={() => pickTf(v)}>{v.toUpperCase()}</button>
+            <option key={v} value={v}>{v}</option>
           ))}
-        </div>
+        </select>
         <div className="seg">
           <button className={layers.ema50 ? 'active' : ''} onClick={() => toggleLayer('ema50')}>EMA 50</button>
           <button className={layers.ema200 ? 'active' : ''} onClick={() => toggleLayer('ema200')}>EMA 200</button>
