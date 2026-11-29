@@ -31,6 +31,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import ccxt
@@ -182,6 +183,51 @@ def get_bars(
     rows = [list(r) for r in _conn().execute(sql, params)]
     rows.reverse()
     return rows
+
+
+def bars_with_tail(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int,
+                   page_limit: int = 1000) -> Optional[List[List[float]]]:
+    """The newest `num_bars` candles of a pair from the local database, completed with a short
+    exchange request for whatever happened since the newest stored bar - the same shape an
+    exchange fetch has (including the still-forming bar), but only the tail comes from the
+    exchange. Blocking. None when the database cannot serve the request safely (collector
+    disabled, other timeframe/pair, too little or holey history, exchange error): the caller
+    then fetches from the exchange as before."""
+    if not _cfg.CANDLES_ENABLED or tf not in _cfg.CANDLES_TIMEFRAMES:
+        return None
+    try:
+        tf_ms = exchange.parse_timeframe(tf) * 1000
+        market = "futures" if _cfg.MARKET_MODE == "futures" else "spot"
+        stored = get_bars(market, ticker, tf, limit=num_bars)
+        if not stored:
+            return None
+        # keep only the unbroken run that ends at the newest stored bar
+        k = len(stored) - 1
+        while k > 0 and stored[k][0] - stored[k - 1][0] == tf_ms:
+            k -= 1
+        stored = stored[k:]
+        # an exchange fetch cannot return more than ~MAX_DEPTH_BARS either, so that is enough
+        if len(stored) < min(num_bars, MAX_DEPTH_BARS):
+            return None
+        now_ms = exchange.milliseconds()
+        since = stored[-1][0] + tf_ms
+        tail: List[List[float]] = []
+        while since <= now_ms // tf_ms * tf_ms:
+            chunk = exchange.fetch_ohlcv(ticker, tf, since=since, limit=page_limit)
+            if not chunk:
+                break
+            tail.extend(chunk)
+            next_since = chunk[-1][0] + tf_ms
+            if next_since <= since:
+                break
+            since = next_since
+        merged = {int(b[0]): b for b in stored}
+        for b in tail:
+            merged[int(b[0])] = b
+        return [merged[t] for t in sorted(merged)][-num_bars:]
+    except Exception as e:
+        logger.warning(f"[CANDLES] database read for {ticker} {tf} failed, using the exchange: {e}")
+        return None
 
 
 def coverage() -> List[Dict[str, Any]]:
@@ -369,25 +415,41 @@ async def collect_once(exchange: ccxt.Exchange) -> Dict[str, int]:
     """One pass over every pair x timeframe. A failure on one never stops the others."""
     market = "futures" if _cfg.MARKET_MODE == "futures" else "spot"
     added: Dict[str, int] = {}
+    failed = total = 0
     for ticker in list(_cfg.TICKERS):
         for tf in _cfg.CANDLES_TIMEFRAMES:
+            total += 1
             try:
                 n = await asyncio.to_thread(topup, exchange, market, ticker, tf)
             except asyncio.CancelledError:
                 raise
             except ccxt.RateLimitExceeded:
                 logger.warning(f"[CANDLES] rate limit on {ticker} {tf}, will retry next cycle")
+                failed += 1
                 continue
             except Exception as e:
                 logger.warning(f"[CANDLES] {ticker} {tf}: {e}")
+                failed += 1
                 continue
             if n:
                 added[f"{ticker} {tf}"] = n
+    _last_cycle["failed"], _last_cycle["total"] = failed, total
     return added
 
 
-async def run_collector() -> None:
-    """Endless loop: collect, sleep, repeat. Started once from bot.ensure_engine_started."""
+_last_cycle: Dict[str, int] = {"failed": 0, "total": 0}
+
+
+def _gap_count() -> int:
+    return _conn().execute("SELECT COUNT(*) FROM gaps").fetchone()[0]
+
+
+async def run_collector(on_alert=None) -> None:
+    """Endless loop: collect, sleep, repeat. Started once from bot.ensure_engine_started.
+
+    `on_alert(kind, **data)` (optional coroutine function) is told about problems worth a
+    notification: "collector_stalled" (3 cycles in a row where nothing could be collected;
+    once per streak) and "candle_gaps" (new gaps recorded; at most once an hour)."""
     if not _cfg.CANDLES_ENABLED:
         logger.info("[CANDLES] collector disabled in config")
         return
@@ -397,9 +459,32 @@ async def run_collector() -> None:
         logger.error(f"[CANDLES] could not create the exchange client - collector NOT started: {e}", exc_info=True)
         return
     first = True
+    bad_streak = 0
+    gaps_seen: Optional[int] = None
+    last_gap_alert = 0.0
+
+    async def alert(kind: str, **data) -> None:
+        if on_alert is not None:
+            try:
+                await on_alert(kind, **data)
+            except Exception as e:
+                logger.warning(f"[CANDLES] alert hook failed: {e}")
+
     while True:
         try:
             added = await collect_once(exchange)
+            if _last_cycle["total"] and _last_cycle["failed"] >= _last_cycle["total"]:
+                bad_streak += 1
+            else:
+                bad_streak = 0
+            if bad_streak == 3:
+                await alert("collector_stalled", failed=_last_cycle["failed"], total=_last_cycle["total"],
+                            cycle_minutes=max(1, int(_cfg.CANDLES_CYCLE_SECONDS) // 60))
+            gaps_now = await asyncio.to_thread(_gap_count)
+            if gaps_seen is not None and gaps_now > gaps_seen and time.time() - last_gap_alert > 3600:
+                last_gap_alert = time.time()
+                await alert("candle_gaps", new_gaps=gaps_now - gaps_seen, total_gaps=gaps_now)
+            gaps_seen = gaps_now
             if added and (first or sum(added.values()) >= 50):
                 logger.info("[CANDLES] stored: " + ", ".join(f"{k} +{v}" for k, v in added.items()))
             first = False
@@ -407,4 +492,7 @@ async def run_collector() -> None:
             raise
         except Exception as e:
             logger.error(f"[CANDLES] collector cycle failed: {e}", exc_info=True)
+            bad_streak += 1
+            if bad_streak == 3:
+                await alert("collector_stalled", failed=1, total=1, cycle_minutes=max(1, int(_cfg.CANDLES_CYCLE_SECONDS) // 60))
         await asyncio.sleep(max(60, int(_cfg.CANDLES_CYCLE_SECONDS)))

@@ -234,7 +234,7 @@ async def ensure_engine_started():
     _exchange_ref = exchange
     # keeps its own copy of every closed candle (the exchange only serves the last 10 000 per timeframe)
     global _candles_task
-    _candles_task = asyncio.create_task(candles.run_collector())
+    _candles_task = asyncio.create_task(candles.run_collector(_candles_alert))
     asyncio.create_task(startup_sequence(exchange))
 
 
@@ -257,6 +257,7 @@ async def startup_sequence(exchange: ccxt.Exchange):
     # of the history — `!reset yes`.
     # 🆕 Backups of signals_history.json: one now (skipped when unchanged), then
     # periodic - see history_backup.py and the web "Backup" tab.
+    history_backup.alert_hook = _backup_alert
     history_backup.start_auto_backups()
 
     history = load_signals_history()
@@ -433,14 +434,31 @@ _INTRABAR_TF = "1m"
 _INTRABAR_LIMIT = 1000  # 1m candles per fetch (~16h); a longer backlog is drained over several cycles
 
 
+def _intrabar_bars(exchange, ticker, since_ms):
+    """1m rows [ts, o, h, l, c, v] from since_ms on. A backlog (bot was off / scan was slow)
+    comes from the local candle database in one go - no 1000-candle cap, no exchange paging -
+    and the exchange is asked only for what is newer than the newest stored bar, including the
+    still-forming candle. Falls back to a plain exchange fetch whenever the database cannot
+    serve the span without holes (a hole could hide the very wick we are looking for)."""
+    if _cfg.CANDLES_ENABLED and _INTRABAR_TF in _cfg.CANDLES_TIMEFRAMES:
+        try:
+            market = "futures" if _cfg.MARKET_MODE == "futures" else "spot"
+            stored = candles.get_bars(market, ticker, _INTRABAR_TF, since_ms=since_ms)
+            if stored and stored[0][0] - since_ms < 120_000 and all(
+                    b[0] - a[0] == 60_000 for a, b in zip(stored, stored[1:])):
+                tail = exchange.fetch_ohlcv(ticker, _INTRABAR_TF, int(stored[-1][0] + 60_000), _INTRABAR_LIMIT)
+                return stored + [b for b in (tail or []) if b[0] > stored[-1][0]]
+        except Exception as e:
+            logger.warning(f"[INTRABAR] database read for {ticker} failed, using the exchange: {e}")
+    return exchange.fetch_ohlcv(ticker, _INTRABAR_TF, int(since_ms), _INTRABAR_LIMIT)
+
+
 async def _fetch_intrabar_candles(exchange, ticker, since_ms):
     """1m candles from since_ms on, as [(ts, high, low), ...] sorted by time.
     The last one is the still-forming candle — its high/low so far are real
     prints, which is exactly what a between-polls wick check needs."""
     try:
-        bars = await asyncio.to_thread(
-            exchange.fetch_ohlcv, ticker, _INTRABAR_TF, int(since_ms), _INTRABAR_LIMIT
-        )
+        bars = await asyncio.to_thread(_intrabar_bars, exchange, ticker, int(since_ms))
     except Exception as e:
         logger.warning(f"[INTRABAR] 1m fetch failed for {ticker}: {e}")
         return []
@@ -661,6 +679,10 @@ async def _run_ai_verdict(exchange, message, embed, ticker, tf, sig_type, price,
         except Exception as ws_err:
             logger.warning(f"[WS] broadcast failed: {ws_err}")
 
+        if status == "ok" and ai.get("verdict") == "reject":
+            await _notify_web("ai_reject", ticker, tf, side, track, sig_type=sig_type, price=price,
+                              confidence=ai.get("confidence"), news_risk=ai.get("news_risk"))
+
         if status == "ok":
             logger.info(f"[AI] {ticker} {tf} {sig_type.strip()} -> {ai['verdict']} ({ai['confidence']}%), "
                         f"news={ai['news_risk']}, {ai['latency_s']}s")
@@ -684,6 +706,15 @@ async def _notify_web(kind: str, ticker: Optional[str] = None, tf: Optional[str]
         await broadcast_event({"type": "notification", "notification": rec})
     except Exception as e:
         logger.warning(f"[NOTIF] could not record a {kind} notification: {e}")
+
+
+async def _candles_alert(kind: str, **data) -> None:
+    """Collector problems -> the web notification bell (no Discord noise)."""
+    await _notify_web(kind, **data)
+
+
+async def _backup_alert(kind: str, **data) -> None:
+    await _notify_web(kind, **data)
 
 
 async def _send_system_alert(channel, text: str, push_title: str, push_body: str, event: Dict) -> None:

@@ -1708,48 +1708,9 @@ async def check_signals(
 # =====================================================================
 
 def _candles_db_bars(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int, page_limit: int = 1000) -> Optional[list]:
-    """The newest `num_bars` candles from the local candle database (candles.db), completed
-    with a short request for whatever happened since the newest stored bar - so the result
-    has the same shape as an exchange fetch (including the still-forming bar), but only the
-    tail comes from the exchange. None when the database cannot serve this request safely
-    (disabled, other timeframe/pair, too little or holey history, exchange error): the caller
-    then fetches everything from the exchange as before."""
-    if not _cfg.CANDLES_ENABLED or tf not in _cfg.CANDLES_TIMEFRAMES:
-        return None
-    try:
-        tf_ms = exchange.parse_timeframe(tf) * 1000
-        market = "futures" if _cfg.MARKET_MODE == "futures" else "spot"
-        stored = candles.get_bars(market, ticker, tf, limit=num_bars)
-        if not stored:
-            return None
-        # keep only the unbroken run that ends at the newest stored bar
-        k = len(stored) - 1
-        while k > 0 and stored[k][0] - stored[k - 1][0] == tf_ms:
-            k -= 1
-        stored = stored[k:]
-        # an exchange fetch cannot return more than ~MAX_DEPTH_BARS either, so that is enough
-        if len(stored) < min(num_bars, candles.MAX_DEPTH_BARS):
-            return None
-        now_ms = exchange.milliseconds()
-        since = stored[-1][0] + tf_ms
-        tail: list = []
-        while since <= now_ms // tf_ms * tf_ms:
-            chunk = exchange.fetch_ohlcv(ticker, tf, since=since, limit=page_limit)
-            if not chunk:
-                break
-            tail.extend(chunk)
-            next_since = chunk[-1][0] + tf_ms
-            if next_since <= since:
-                break
-            since = next_since
-        merged = {int(b[0]): b for b in stored}
-        for b in tail:
-            merged[int(b[0])] = b
-        bars = [merged[t] for t in sorted(merged)]
-        return bars[-num_bars:]
-    except Exception as e:
-        logger.warning(f"[CANDLES] database read for {ticker} {tf} failed, using the exchange: {e}")
-        return None
+    """Simulation candles from the local database + an exchange tail - see candles.bars_with_tail
+    (None = the database cannot serve this request, fetch everything from the exchange)."""
+    return candles.bars_with_tail(exchange, ticker, tf, num_bars, page_limit)
 
 
 def _fetch_ohlcv_paginated(exchange: ccxt.Exchange, ticker: str, tf: str, num_bars: int, page_limit: int = 1000) -> list:

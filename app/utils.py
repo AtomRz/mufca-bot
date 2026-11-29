@@ -52,6 +52,23 @@ async def safe_fetch_ohlcv(
                 return []
     return []
 
+async def fetch_bars(exchange: ccxt.Exchange, ticker: str, timeframe: str, limit: int = 100) -> List[List[float]]:
+    """Candles for charts / analysis: from the local candle database plus a short exchange
+    request for the newest bars (so a chart view costs ~1 small API call instead of a full
+    fetch), falling back to safe_fetch_ohlcv() whenever the database cannot serve it.
+    Same shape as safe_fetch_ohlcv(): ccxt rows, oldest first, still-forming bar last."""
+    limit = max(1, min(limit, 2000))
+    try:
+        import candles
+        bars = await asyncio.to_thread(candles.bars_with_tail, exchange, ticker, timeframe, limit)
+    except Exception as e:
+        logger.warning(f"fetch_bars: database path failed for {ticker} {timeframe}: {e}")
+        bars = None
+    if bars:
+        return bars
+    return await safe_fetch_ohlcv(exchange, ticker, timeframe, limit=limit)
+
+
 # =====================================================================
 # 📊  OHLCV PARSING
 # =====================================================================

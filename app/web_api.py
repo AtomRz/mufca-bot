@@ -1411,8 +1411,8 @@ async def chart(ticker: str, tf: str, limit: int = 200, track: str = "a"):
         raise HTTPException(404, f"{ticker} is not tracked")
     if tf not in TIMEFRAMES:
         raise HTTPException(400, f"tf must be one of {TIMEFRAMES}")
-    if not (20 <= limit <= 1000):
-        raise HTTPException(400, "limit must be between 20 and 1000")
+    if not (20 <= limit <= 2000):
+        raise HTTPException(400, "limit must be between 20 and 2000")
 
     exchange = core._exchange_ref
     if exchange is None:

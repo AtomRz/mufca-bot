@@ -592,13 +592,13 @@ def clear_cache() -> None:
 async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300) -> Dict:
     """Everything the web TA tab needs from one daily OHLCV fetch: candles (the forming bar is
     included, flagged), trend lines + pattern (closed bars only) and daily S/R for context."""
-    from utils import safe_fetch_ohlcv, parse_ohlcv, validate_dataframe  # lazy: keeps analyze() importable without ccxt
+    from utils import fetch_bars, parse_ohlcv, validate_dataframe  # lazy: keeps analyze() importable without ccxt
     from market_structure import calc_support_resistance
 
     params = params_from_config(cfg)
     nwe_window = int(getattr(cfg, "NWE_WINDOW", None) or NWE["window"])
     fetch_limit = max(int(params["lookback"]) + 120, candles_limit + max(EMA_WARMUP_BARS, nwe_window - 100))
-    bars = await safe_fetch_ohlcv(exchange, symbol, "1d", limit=fetch_limit)
+    bars = await fetch_bars(exchange, symbol, "1d", limit=fetch_limit)
     df = parse_ohlcv(bars)
     if not validate_dataframe(df, min_rows=MIN_BARS + 1):
         raise ValueError(f"Not enough daily data for {symbol}")

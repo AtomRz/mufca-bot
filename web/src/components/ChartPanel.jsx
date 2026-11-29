@@ -765,7 +765,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
           ))}
         </div>
         <div className="seg">
-          {[100, 200, 300, 500].map((n) => (
+          {[100, 200, 300, 500, 1000, 2000].map((n) => (
             <button key={n} className={barsLimit === n ? 'active' : ''} onClick={() => setBarsLimit(n)}>
               {t('{n} bars', { n })}
             </button>

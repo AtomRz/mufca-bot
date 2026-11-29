@@ -9,7 +9,7 @@ import { useI18n } from '../i18n'
  *
  * Text is built here from the structured fields, so it follows the UI language.
  */
-const ICONS = { signal: '📈', tp1_hit: '🎯', trade_closed: '🏁', market_shock: '⚡', onchain_anomaly: '🚨' }
+const ICONS = { signal: '📈', tp1_hit: '🎯', trade_closed: '🏁', market_shock: '⚡', onchain_anomaly: '🚨', ai_reject: '🤖', collector_stalled: '🕯️', candle_gaps: '🕳️', backup_failed: '💾' }
 
 export function describe(n, t) {
   const d = n.data || {}
@@ -28,6 +28,14 @@ export function describe(n, t) {
       return { title: t('Market shock: {pair}', { pair }), sub: typeof d.move_pct === 'number' ? `${d.move_pct > 0 ? '+' : ''}${d.move_pct.toFixed(2)}%` : '', tone: 'warn' }
     case 'onchain_anomaly':
       return { title: t('On-chain anomaly: {x}', { x: d.exchange || '' }).replace(/\s+/g, ' ').trim(), sub: typeof d.change_pct === 'number' ? `${d.change_pct > 0 ? '+' : ''}${d.change_pct.toFixed(1)}% ETH` : '', tone: 'warn' }
+    case 'ai_reject':
+      return { title: t('AI rejected: {pair} {side}', { pair, side }), sub: typeof d.confidence === 'number' ? `${d.confidence}%${d.news_risk ? ` · ${t('news risk')}: ${d.news_risk}` : ''}` : '', tone: 'warn' }
+    case 'collector_stalled':
+      return { title: t('Candle collector is not collecting'), sub: t('{failed}/{total} series failed, 3 cycles in a row', { failed: d.failed ?? '?', total: d.total ?? '?' }), tone: 'warn' }
+    case 'candle_gaps':
+      return { title: t('Gaps in the candle database'), sub: t('+{n} new, {total} in total', { n: d.new_gaps ?? '?', total: d.total_gaps ?? '?' }), tone: 'warn' }
+    case 'backup_failed':
+      return { title: t('History backup failed'), sub: String(d.error || ''), tone: 'short' }
     default:
       return { title: n.kind, sub: '', tone: '' }
   }
