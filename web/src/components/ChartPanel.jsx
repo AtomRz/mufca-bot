@@ -764,13 +764,11 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
             </button>
           ))}
         </div>
-        <div className="seg">
+        <select value={barsLimit} onChange={(e) => setBarsLimit(Number(e.target.value))} aria-label={t('Bars')}>
           {[100, 200, 300, 500, 1000, 2000].map((n) => (
-            <button key={n} className={barsLimit === n ? 'active' : ''} onClick={() => setBarsLimit(n)}>
-              {t('{n} bars', { n })}
-            </button>
+            <option key={n} value={n}>{t('{n} bars', { n })}</option>
           ))}
-        </div>
+        </select>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
