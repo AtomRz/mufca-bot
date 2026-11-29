@@ -5,13 +5,15 @@ import { api } from '../api'
 import { useI18n } from '../i18n'
 import { CHART_THEME, DEFAULT_COLORS, hexToRgba } from './ChartPanel'
 
-// TA tab: daily candles + automatic trend lines + the forming pattern (backend: trendlines.py).
+// TA tab: candles (4h / 1d / 1w) + automatic trend lines + the forming pattern (backend: trendlines.py).
 // INFORMATIONAL ONLY - nothing here feeds the signal path.
 
 const REFRESH_MIN_MS = 60 * 1000 // scan ticks refresh the forming candle, at most once a minute
 const DAY_S = 86400
 const VIEW_BARS = 150 // bars shown on a fresh selection (the user can still scroll back / zoom out)
 const LAYERS_KEY = 'mufca.ta.layers'
+const TF_KEY = 'mufca.ta.tf'
+const TFS = ['4h', '1d', '1w']
 const EMA_COLORS = { ema50: '#f5a524', ema200: '#4f8cff' } // readable on both the dark and the light chart
 const NEUTRAL_MARK = '#8b93a1'
 // 1px lines: the plain Dashed pattern (2px on / 2px off) reads as dots at that width, so 'dashed' is the long one
@@ -27,8 +29,9 @@ function fmtPct(v, digits = 2) {
   if (v === null || v === undefined || Number.isNaN(v)) return '—'
   return `${v > 0 ? '+' : ''}${v.toFixed(digits)}%`
 }
-function fmtDate(sec) {
-  return new Date(sec * 1000).toISOString().slice(0, 10) // UTC, matches the exchange's daily candle
+function fmtDate(sec, intraday = false) {
+  const iso = new Date(sec * 1000).toISOString() // UTC, matches the exchange's candles
+  return intraday ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso.slice(0, 10)
 }
 
 export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange }) {
@@ -38,6 +41,14 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const C = useMemo(() => ({ ...DEFAULT_COLORS, ...(colors || {}) }), [colors])
 
   const [ticker, setTicker] = useState(null)
+  const [tf, setTf] = useState(() => {
+    try { const v = localStorage.getItem(TF_KEY); return TFS.includes(v) ? v : '1d' } catch (_) { return '1d' }
+  })
+  const pickTf = (v) => {
+    setTf(v)
+    try { localStorage.setItem(TF_KEY, v) } catch (_) { /* private mode */ }
+  }
+  const intraday = tf === '4h'
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [showSR, setShowSR] = useState(false)
@@ -72,7 +83,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     lastLoadRef.current = Date.now()
     onLoadingChange?.(true)
     api
-      .getTa(ticker)
+      .getTa(ticker, 300, tf)
       .then((d) => {
         if (myId !== requestIdRef.current) return
         setData(d)
@@ -85,12 +96,12 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       .finally(() => {
         if (myId === requestIdRef.current) onLoadingChange?.(false)
       })
-  }, [ticker, onLoadingChange])
+  }, [ticker, tf, onLoadingChange])
 
   const loadRef = useRef(load)
   useEffect(() => { loadRef.current = load }, [load])
 
-  // new pair: drop the old pair's data right away and fetch
+  // new pair or timeframe: drop the old data right away and fetch
   useEffect(() => {
     if (!ticker) return undefined
     setData(null)
@@ -98,9 +109,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     loadRef.current()
     return () => onLoadingChange?.(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticker])
+  }, [ticker, tf])
 
-  // scanner tick: refresh the still-forming daily candle (lines only change on a daily close)
+  // scanner tick: refresh the still-forming candle (lines only change when a bar closes)
   useEffect(() => {
     if (!lastEvent || !ticker || document.hidden) return
     if (lastEvent.type === 'scan_tick' && Date.now() - lastLoadRef.current >= REFRESH_MIN_MS) loadRef.current()
@@ -184,6 +195,11 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     })
   }, [CT])
 
+  // 4h bars need the hour on the axis and in the crosshair label; 1d / 1w are dates only
+  useEffect(() => {
+    chartRef.current?.applyOptions({ timeScale: { timeVisible: intraday } })
+  }, [intraday])
+
   // draw candles + lines + touch markers + optional S/R whenever data / colours / theme / switch change
   useEffect(() => {
     const chart = chartRef.current
@@ -216,14 +232,15 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     // lightweight-charts has no calendar axis: the time scale is the union of the bars' timestamps, so a
     // two-point projection line would add ONE bar. Empty (whitespace) future days under the candle series
     // give the projection its real length.
+    const stepS = data.bar_seconds || DAY_S
     const future = []
-    for (let tm = lastTime + DAY_S; tm <= maxProjTime; tm += DAY_S) future.push({ time: tm })
+    for (let tm = lastTime + stepS; tm <= maxProjTime; tm += stepS) future.push({ time: tm })
 
     s.candle.setData([
       ...candles.map((c) => {
         const base = { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }
         if (!c.forming) return base
-        // the still-forming daily candle is drawn faded: lines never use it
+        // the still-forming candle is drawn faded: lines never use it
         const col = hexToRgba(c.close >= c.open ? C.candle_up : C.candle_down, 0.45)
         return { ...base, color: col, wickColor: col, borderColor: col }
       }),
@@ -326,7 +343,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     }
 
     // new pair: frame the recent bars plus the projection; otherwise keep the user's pan / zoom
-    const key = data.symbol
+    const key = `${data.symbol}|${data.timeframe}`
     if (lastSelectionRef.current !== key || !savedRange) {
       const n = candles.length
       const ahead = future.length
@@ -389,10 +406,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
   const emptyReason = () => {
     switch (data?.reason) {
-      case 'no_lines': return t('No valid trend lines on the daily chart right now')
+      case 'no_lines': return t('No valid trend lines on this timeframe right now')
       case 'no_pattern': return t('Trend lines found, but they do not form a pattern')
-      case 'insufficient_data': return t('Not enough daily history')
-      case 'bad_data': return t('The daily data is incomplete')
+      case 'insufficient_data': return t('Not enough history')
+      case 'bad_data': return t('The candle data is incomplete')
       default: return t('No forming pattern')
     }
   }
@@ -408,7 +425,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
           ))}
         </div>
         <div className="seg">
-          <button className="active" style={{ cursor: 'default' }}>1D</button>
+          {TFS.map((v) => (
+            <button key={v} className={tf === v ? 'active' : ''} onClick={() => pickTf(v)}>{v.toUpperCase()}</button>
+          ))}
         </div>
         <div className="seg">
           <button className={layers.ema50 ? 'active' : ''} onClick={() => toggleLayer('ema50')}>EMA 50</button>
@@ -475,7 +494,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                 </div>
                 <div className="row">
                   <span className="row-label">{t('Duration')}</span>
-                  <span className="row-value">{t('{n} bars', { n: pat.bars })} · {t('since {date}', { date: fmtDate(pat.start_time) })}</span>
+                  <span className="row-value">{t('{n} bars', { n: pat.bars })} · {t('since {date}', { date: fmtDate(pat.start_time, intraday) })}</span>
                 </div>
                 <div className="row">
                   <span className="row-label">{t('Touches (resistance / support)')}</span>
@@ -578,14 +597,14 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                     <span className="row-value">
                       {ma.cross.type === 'golden' ? t('Golden cross') : t('Death cross')}
                       <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
-                        {t('{n} bars ago', { n: ma.cross.bars_ago })} · {fmtDate(ma.cross.time)}
+                        {t('{n} bars ago', { n: ma.cross.bars_ago })} · {fmtDate(ma.cross.time, intraday)}
                       </span>
                     </span>
                   </div>
                 )}
               </>
             ) : (
-              <div className="empty-state" style={{ padding: '14px 0' }}>{t('Not enough daily history')}</div>
+              <div className="empty-state" style={{ padding: '14px 0' }}>{t('Not enough history')}</div>
             )}
             {nweSum && (
               <>
@@ -610,7 +629,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                 </div>
                 {layers.nweSmooth && (
                   <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-faint)' }}>
-                    {t('Smoothing redraws the newest bars when a new daily bar closes; switch it off for a version that never changes.')}
+                    {t('Smoothing redraws the newest bars when a new bar closes; switch it off for a version that never changes.')}
                   </div>
                 )}
               </>
@@ -628,7 +647,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                   <tbody>
                     {recentPatterns.map((cp, i) => (
                       <tr key={`${cp.time}-${cp.type}-${i}`} style={{ cursor: 'default' }}>
-                        <td>{fmtDate(cp.time)}</td>
+                        <td>{fmtDate(cp.time, intraday)}</td>
                         <td>{candleLabel(cp.type)}</td>
                         <td>
                           <span className={`tag ${cp.dir === 'bull' ? 'long' : cp.dir === 'bear' ? 'short' : 'flat'}`}>{dirLabel(cp.dir)}</span>
@@ -650,7 +669,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
       {data && data.symbol === ticker && (
         <div style={{ marginTop: 12, fontSize: 12, color: 'var(--text-faint)' }}>
-          {t('Informational only: does not affect signals. Lines use closed daily candles up to {date}; the faded last candle is still forming and is not used.', { date: fmtDate(data.as_of) })}
+          {t('Informational only: does not affect signals. Lines use closed candles up to {date}; the faded last candle is still forming and is not used.', { date: fmtDate(data.as_of, intraday) })}
         </div>
       )}
     </div>

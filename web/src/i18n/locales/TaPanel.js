@@ -1,4 +1,4 @@
-// Translations for TaPanel.jsx (daily trend lines + pattern tab).
+// Translations for TaPanel.jsx (trend lines + pattern tab, 4h / 1d / 1w).
 // Shared words that already exist elsewhere ('Support', 'Resistance', '{n} bars', 'Status') are not repeated.
 export default {
   ru: {
@@ -49,13 +49,13 @@ export default {
     'Parallel horizontal lines': 'Параллельные горизонтальные линии',
     'Short falling channel after a sharp rise': 'Короткий нисходящий канал после резкого роста',
     'Short rising channel after a sharp drop': 'Короткий восходящий канал после резкого падения',
-    'No valid trend lines on the daily chart right now': 'Сейчас на дневном графике нет подходящих линий тренда',
+    'No valid trend lines on this timeframe right now': 'Сейчас на этом таймфрейме нет подходящих линий тренда',
     'Trend lines found, but they do not form a pattern': 'Линии тренда найдены, но паттерна из них не выходит',
-    'Not enough daily history': 'Недостаточно дневной истории',
-    'The daily data is incomplete': 'Дневные данные неполные',
+    'Not enough history': 'Недостаточно истории',
+    'The candle data is incomplete': 'Данные свечей неполные',
     'No forming pattern': 'Формирующегося паттерна нет',
-    'Informational only: does not affect signals. Lines use closed daily candles up to {date}; the faded last candle is still forming and is not used.':
-      'Только для информации: на сигналы не влияет. Линии строятся по закрытым дневным свечам до {date}; блёклая последняя свеча ещё формируется и не используется.',
+    'Informational only: does not affect signals. Lines use closed candles up to {date}; the faded last candle is still forming and is not used.':
+      'Только для информации: на сигналы не влияет. Линии строятся по закрытым свечам до {date}; блёклая последняя свеча ещё формируется и не используется.',
     'Candle patterns': 'Свечные паттерны',
     'Pin bar': 'Пин-бар',
     'Engulfing': 'Поглощение',
@@ -84,8 +84,8 @@ export default {
     'Below the lower band': 'Ниже нижней границы',
     'Inside the bands': 'Внутри границ',
     'Upper / lower band': 'Верхняя / нижняя граница',
-    'Smoothing redraws the newest bars when a new daily bar closes; switch it off for a version that never changes.':
-      'Сглаживание перерисовывает последние бары при закрытии нового дневного бара; выключи его, чтобы линия никогда не менялась.',
+    'Smoothing redraws the newest bars when a new bar closes; switch it off for a version that never changes.':
+      'Сглаживание перерисовывает последние бары при закрытии нового бара; выключи его, чтобы линия никогда не менялась.',
   },
   ka: {
     'S/R levels': 'S/R დონეები',
@@ -135,13 +135,13 @@ export default {
     'Parallel horizontal lines': 'პარალელური ჰორიზონტალური ხაზები',
     'Short falling channel after a sharp rise': 'მოკლე დაღმავალი არხი მკვეთრი ზრდის შემდეგ',
     'Short rising channel after a sharp drop': 'მოკლე აღმავალი არხი მკვეთრი ვარდნის შემდეგ',
-    'No valid trend lines on the daily chart right now': 'ამჟამად დღიურ გრაფიკზე შესაფერისი ტრენდის ხაზები არ არის',
+    'No valid trend lines on this timeframe right now': 'ამ ტაიმფრეიმზე ამჟამად შესაფერისი ტრენდის ხაზები არ არის',
     'Trend lines found, but they do not form a pattern': 'ტრენდის ხაზები ნაპოვნია, მაგრამ პატერნს არ ქმნიან',
-    'Not enough daily history': 'დღიური ისტორია საკმარისი არ არის',
-    'The daily data is incomplete': 'დღიური მონაცემები არასრულია',
+    'Not enough history': 'ისტორია საკმარისი არ არის',
+    'The candle data is incomplete': 'სანთლების მონაცემები არასრულია',
     'No forming pattern': 'მოყალიბებადი პატერნი არ არის',
-    'Informational only: does not affect signals. Lines use closed daily candles up to {date}; the faded last candle is still forming and is not used.':
-      'მხოლოდ საინფორმაციო: სიგნალებზე გავლენას არ ახდენს. ხაზები აგებულია დახურულ დღიურ სანთლებზე {date}-მდე; გაფერმკრთალებული ბოლო სანთელი ჯერ ყალიბდება და არ გამოიყენება.',
+    'Informational only: does not affect signals. Lines use closed candles up to {date}; the faded last candle is still forming and is not used.':
+      'მხოლოდ საინფორმაციო: სიგნალებზე გავლენას არ ახდენს. ხაზები აგებულია დახურულ სანთლებზე {date}-მდე; გაფერმკრთალებული ბოლო სანთელი ჯერ ყალიბდება და არ გამოიყენება.',
     'Candle patterns': 'სანთლის პატერნები',
     'Pin bar': 'პინ-ბარი',
     'Engulfing': 'შთანთქმა',
@@ -170,7 +170,7 @@ export default {
     'Below the lower band': 'ქვედა საზღვარს ქვემოთ',
     'Inside the bands': 'საზღვრებს შორის',
     'Upper / lower band': 'ზედა / ქვედა საზღვარი',
-    'Smoothing redraws the newest bars when a new daily bar closes; switch it off for a version that never changes.':
-      'გასწორება ბოლო ბარებს თავიდან ხატავს ახალი დღიური ბარის დახურვისას; გამორთე, რომ ხაზი არასდროს შეიცვალოს.',
+    'Smoothing redraws the newest bars when a new bar closes; switch it off for a version that never changes.':
+      'გასწორება ბოლო ბარებს თავიდან ხატავს ახალი ბარის დახურვისას; გამორთე, რომ ხაზი არასდროს შეიცვალოს.',
   },
 }
