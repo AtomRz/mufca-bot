@@ -90,7 +90,7 @@ export default function App() {
   const openNotif = useCallback((n) => {
     if (n.ticker) setChartTicker(n.ticker)
     if (n.tf) setChartTf(n.tf)
-    setTab(n.ticker ? 'chart' : 'status')
+    setTab(n.ticker ? 'chart' : ['collector_stalled', 'candle_gaps', 'backup_failed'].includes(n.kind) ? 'backup' : 'status')
   }, [])
   useEffect(() => {
     const unread = notifs.filter((n) => n.id > lastSeenId).length

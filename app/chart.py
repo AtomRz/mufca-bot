@@ -576,7 +576,7 @@ async def generate_chart(
     state_snapshot: Optional[dict] = None,
 ) -> io.BytesIO:
     """Fetch market data, compute indicators and render the chart."""
-    from utils import safe_fetch_ohlcv, parse_ohlcv, validate_dataframe
+    from utils import safe_fetch_ohlcv, fetch_bars, parse_ohlcv, validate_dataframe
     from indicators import calculate_frama, calculate_mfi, run_kmeans_mfi
 
     # 🆕 FIX: the S/R pivot search and the MFI K-means levels depend on how deep
@@ -584,7 +584,7 @@ async def generate_chart(
     # this fetched only limit+250 (300 by default), so the Discord image showed
     # different support/resistance and MFI thresholds than the bot trades on.
     fetch_limit = max(limit + 250, 300, _cfg_value("SR_MIN_LOOKBACK", 900), _cfg_value("MFI_TRAINING", 800) + 100)
-    bars = await safe_fetch_ohlcv(exchange, symbol, timeframe, limit=fetch_limit)
+    bars = await fetch_bars(exchange, symbol, timeframe, limit=fetch_limit)
     df = parse_ohlcv(bars)
     if not validate_dataframe(df, min_rows=50):
         raise ValueError(f"Not enough data for {symbol} {timeframe}")

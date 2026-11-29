@@ -319,6 +319,18 @@ def restore_backup(backup_id: str, ticker: Optional[str] = None, tf: Optional[st
 _auto_task: Optional["asyncio.Task"] = None
 
 
+_alert_tasks: set = set()
+alert_hook = None   # async callable(kind, **data); set by bot.py -> web notification bell
+
+
+async def _alert_failed(where: str, err: Exception) -> None:
+    if alert_hook is not None:
+        try:
+            await alert_hook("backup_failed", where=where, error=str(err)[:200])
+        except Exception as e:
+            logger.warning(f"[BACKUP] alert hook failed: {e}")
+
+
 async def _auto_loop() -> None:
     while True:
         await asyncio.sleep(max(1, _cfg.HISTORY_BACKUP_INTERVAL_HOURS) * 3600)
@@ -326,6 +338,7 @@ async def _auto_loop() -> None:
             create_backup("auto", "periodic", skip_if_unchanged=True)
         except Exception as e:
             logger.error(f"[BACKUP] periodic backup failed: {e}", exc_info=True)
+            await _alert_failed("periodic", e)
 
 
 def start_auto_backups() -> None:
@@ -336,5 +349,8 @@ def start_auto_backups() -> None:
         create_backup("auto", "on start", skip_if_unchanged=True)
     except Exception as e:
         logger.error(f"[BACKUP] start-up backup failed: {e}", exc_info=True)
+        _task = asyncio.create_task(_alert_failed("start-up", e))
+        _alert_tasks.add(_task)
+        _task.add_done_callback(_alert_tasks.discard)
     if _auto_task is None or _auto_task.done():
         _auto_task = asyncio.create_task(_auto_loop())

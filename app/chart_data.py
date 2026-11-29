@@ -12,7 +12,7 @@ from typing import Optional, Dict, List
 import numpy as np
 import pandas as pd
 
-from utils import safe_fetch_ohlcv, parse_ohlcv, validate_dataframe
+from utils import safe_fetch_ohlcv, fetch_bars, parse_ohlcv, validate_dataframe
 from indicators import (
     calculate_frama,
     calculate_mfi,
@@ -89,7 +89,7 @@ async def get_chart_data(
     # indicators, the tail already converges even from an older starting
     # point), only the stability of the found levels changes.
     fetch_limit = max(limit + 250, 300, config.SR_MIN_LOOKBACK)
-    bars = await safe_fetch_ohlcv(exchange, symbol, timeframe, limit=fetch_limit)
+    bars = await fetch_bars(exchange, symbol, timeframe, limit=fetch_limit)
     df = parse_ohlcv(bars)
 
     if not validate_dataframe(df, min_rows=50):
@@ -289,7 +289,7 @@ async def get_market_pulse(exchange, ticker: str, tf: str, onchain_bias: Optiona
     # trains on MFI_TRAINING (800 by default) bars, and the overbought/
     # oversold levels on a shorter history would come out different — the
     # lamps need to match the real bot, not just "look similar".
-    bars = await safe_fetch_ohlcv(exchange, ticker, tf, limit=900)
+    bars = await fetch_bars(exchange, ticker, tf, limit=900)
     df = parse_ohlcv(bars)
 
     if not validate_dataframe(df, min_rows=50):

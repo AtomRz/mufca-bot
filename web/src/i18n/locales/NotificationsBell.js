@@ -13,6 +13,13 @@ export default {
     'Closed: {pair} {side} {pnl}': 'Закрыта: {pair} {side} {pnl}',
     'Market shock: {pair}': 'Рыночный шок: {pair}',
     'On-chain anomaly: {x}': 'On-chain аномалия: {x}',
+    'AI rejected: {pair} {side}': 'AI отклонил: {pair} {side}',
+    'news risk': 'новостной риск',
+    'Candle collector is not collecting': 'Коллектор свечей не собирает данные',
+    '{failed}/{total} series failed, 3 cycles in a row': '{failed}/{total} серий с ошибкой, 3 цикла подряд',
+    'Gaps in the candle database': 'Пропуски в базе свечей',
+    '+{n} new, {total} in total': '+{n} новых, всего {total}',
+    'History backup failed': 'Не удался бэкап истории',
   },
   ka: {
     'Notifications': 'შეტყობინებები',
@@ -27,5 +34,9 @@ export default {
     'Closed: {pair} {side} {pnl}': 'დაიხურა: {pair} {side} {pnl}',
     'Market shock: {pair}': 'საბაზრო შოკი: {pair}',
     'On-chain anomaly: {x}': 'On-chain ანომალია: {x}',
+    'AI rejected: {pair} {side}': 'AI-მ უარყო: {pair} {side}',
+    'Candle collector is not collecting': 'სანთლების კოლექტორი მონაცემებს არ აგროვებს',
+    'Gaps in the candle database': 'ხვრელები სანთლების ბაზაში',
+    'History backup failed': 'ისტორიის ბექაფი ვერ შესრულდა',
   },
 }
