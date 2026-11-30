@@ -541,6 +541,7 @@ async def get_market_pulse(exchange, ticker: str, tf: str, onchain_bias: Optiona
         "chop_threshold": chop_threshold,
         "chop_trending": chop_v < chop_threshold,
         "trend": trend,
+        "htf_bias": int(htf_bias),  # 1 bull / -1 bear / 0 neutral on the HTF (1d by default) — colours the top-bar HTF badge
         "suggested_leverage": sugg_lev,
         "lamps": lamps,
     }
