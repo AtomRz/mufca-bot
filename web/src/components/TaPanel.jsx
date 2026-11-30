@@ -53,7 +53,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const [error, setError] = useState(null)
   const [showSR, setShowSR] = useState(false)
   const [layers, setLayers] = useState(() => {
-    const def = { ema50: true, ema200: true, candles: true, nwe: false, nweSmooth: true }
+    const def = { ema50: true, ema200: true, candles: true, nwe: false, nweSmooth: true, supertrend: true }
     try { return { ...def, ...(JSON.parse(localStorage.getItem(LAYERS_KEY) || '{}') || {}) } } catch (_) { return def }
   })
   const toggleLayer = (k) => setLayers((prev) => {
@@ -293,6 +293,20 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       s.extras.push(ser)
     }
 
+    if (layers.supertrend && data.supertrend) {
+      for (const [side, color] of [['up', C.candle_up], ['down', C.candle_down]]) {
+        const pts = data.supertrend[side]
+        if (!pts?.length) continue
+        const ser = chart.addLineSeries({
+          color, lineWidth: 2,
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        })
+        // null = the other side is active on that bar -> whitespace, so the line breaks at a flip
+        ser.setData(pts.map((p) => (p.value == null ? { time: p.time } : p)))
+        s.extras.push(ser)
+      }
+    }
+
     if (layers.nwe && data.nwe) {
       const v = data.nwe[layers.nweSmooth ? 'smooth' : 'causal']
       const bandStyle = NWE_LINE_STYLES[nwe?.style] ?? LineStyle.LargeDashed
@@ -431,6 +445,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
           <button className={layers.ema50 ? 'active' : ''} onClick={() => toggleLayer('ema50')}>EMA 50</button>
           <button className={layers.ema200 ? 'active' : ''} onClick={() => toggleLayer('ema200')}>EMA 200</button>
           <button className={layers.candles ? 'active' : ''} onClick={() => toggleLayer('candles')}>{t('Candle patterns')}</button>
+          <button className={layers.supertrend ? 'active' : ''} onClick={() => toggleLayer('supertrend')}>Supertrend</button>
         </div>
         <div className="seg">
           <button className={layers.nwe ? 'active' : ''} onClick={() => toggleLayer('nwe')}>{t('NW Envelope')}</button>
@@ -461,6 +476,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         <span>● {t('Touches')}</span>
         {layers.ema50 && <span><span className="legend-dot" style={{ background: EMA_COLORS.ema50 }} />EMA 50</span>}
         {layers.ema200 && <span><span className="legend-dot" style={{ background: EMA_COLORS.ema200 }} />EMA 200</span>}
+        {layers.supertrend && data?.supertrend && (
+          <span><span className="legend-dot" style={{ background: C.candle_up }} /><span className="legend-dot" style={{ background: C.candle_down, marginLeft: -2 }} />Supertrend</span>
+        )}
         {layers.nwe && data?.nwe && (
           <span>
             <span className="legend-dot" style={{ background: C.nwe_upper }} /><span className="legend-dot" style={{ background: C.nwe_lower, marginLeft: -2 }} />{t('NW Envelope')}
@@ -603,6 +621,19 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
               </>
             ) : (
               <div className="empty-state" style={{ padding: '14px 0' }}>{t('Not enough history')}</div>
+            )}
+            {data?.symbol === ticker && data?.supertrend?.summary && (
+              <div className="row">
+                <span className="row-label">Supertrend ({data.supertrend.params.period}, ×{data.supertrend.params.mult})</span>
+                <span className="row-value">
+                  <span style={{ color: data.supertrend.summary.direction === 1 ? 'var(--long)' : 'var(--short)' }}>
+                    {data.supertrend.summary.direction === 1 ? t('Uptrend') : t('Downtrend')}
+                  </span>
+                  <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
+                    {fmtPrice(data.supertrend.summary.value)} ({fmtPct(data.supertrend.summary.dist_pct)}) · {t('flipped {n} bars ago', { n: data.supertrend.summary.bars_since_flip })}
+                  </span>
+                </span>
+              </div>
             )}
             {nweSum && (
               <>
