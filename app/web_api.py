@@ -1954,6 +1954,7 @@ async def get_config():
         },
         "smc_overlay": _smc_overlay_settings(),
         "nwe": _nwe_settings(),
+        "supertrend": _supertrend_settings(),
         "colors": _cfg.CHART_COLORS,
         "timeframes": TIMEFRAMES,
         "pairs": _cfg.TICKERS,
@@ -2962,6 +2963,37 @@ async def set_nwe(body: NweIn):
     return _nwe_settings()
 
 
+def _supertrend_settings() -> dict:
+    return {"period": _cfg.SUPERTREND_PERIOD, "mult": _cfg.SUPERTREND_MULT}
+
+
+class SupertrendIn(BaseModel):
+    period: Optional[int] = None
+    mult: Optional[float] = None
+
+
+@app.post("/api/config/supertrend")
+async def set_supertrend(body: SupertrendIn):
+    """Supertrend on the web TA tab (and the top-bar HTF badge). VISUAL ONLY: nothing in the signal path
+    reads it, so no state reset - the TA tab and the badge simply recalculate with the new values."""
+    updates = body.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(400, "At least one field is required")
+    for key, (lo, hi) in _cfg.SUPERTREND_LIMITS.items():
+        if key in updates:
+            v = updates[key]
+            if not math.isfinite(v) or not (lo <= v <= hi):
+                raise HTTPException(400, f"{key} must be between {lo} and {hi}")
+    if "period" in updates:
+        _cfg.SUPERTREND_PERIOD = int(updates["period"])
+    if "mult" in updates:
+        _cfg.SUPERTREND_MULT = float(updates["mult"])
+    _cfg.save_supertrend_config(_supertrend_settings())
+    clear_htf_cache()   # the badge's cached direction was calculated with the old parameters
+    await broadcast_event({"type": "config_changed", "key": "supertrend"})
+    return _supertrend_settings()
+
+
 # =====================================================================
 # 🎨  CHART COLORS — purely visual, no need to reset state
 # =====================================================================
@@ -2986,6 +3018,8 @@ class ColorsIn(BaseModel):
     nwe_upper: Optional[str] = None
     nwe_lower: Optional[str] = None
     nwe_mid: Optional[str] = None
+    supertrend_up: Optional[str] = None
+    supertrend_down: Optional[str] = None
 
 
 @app.post("/api/config/colors")

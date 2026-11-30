@@ -59,6 +59,9 @@ export const DEFAULT_COLORS = {
   nwe_upper: '#45d0a5',
   nwe_lower: '#f2637a',
   nwe_mid: '#8b93a1',
+  // 🆕 Supertrend on the TA tab (configurable in Settings)
+  supertrend_up: '#45d0a5',
+  supertrend_down: '#f2637a',
 }
 
 // Colours that can't come from CSS variables (lightweight-charts options and the overlay

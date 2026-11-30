@@ -583,6 +583,40 @@ def calculate_ut_bot(
     return ut_buy, ut_sell
 
 # =====================================================================
+# 📈  SUPERTREND (TA tab + top-bar HTF badge; informational, no signal reads it)
+# =====================================================================
+def calculate_supertrend(high: np.ndarray, low: np.ndarray, close: np.ndarray,
+                         period: int = 10, mult: float = 3.0) -> Tuple[np.ndarray, np.ndarray]:
+    """Supertrend (ATR bands around hl2, TradingView formulation, Wilder ATR).
+    Returns (line, direction): direction +1 = uptrend (line under price), -1 = downtrend (line above).
+    The first `period` values are NaN in `line` (ATR still warming up) and direction is 0 there."""
+    period = max(1, int(period))
+    mult = float(mult)
+    n = len(close)
+    line = np.full(n, np.nan)
+    direction = np.zeros(n, dtype=int)
+    if n <= period:
+        return line, direction
+    prev = np.concatenate(([close[0]], close[:-1]))
+    tr = np.maximum(high - low, np.maximum(np.abs(high - prev), np.abs(low - prev)))
+    atr = pd.Series(tr).ewm(alpha=1.0 / period, adjust=False).mean().to_numpy()
+    hl2 = (high + low) / 2.0
+    ub, lb = hl2 + mult * atr, hl2 - mult * atr
+    fub, flb = ub.copy(), lb.copy()
+    d = 1
+    for i in range(1, n):
+        fub[i] = ub[i] if (ub[i] < fub[i - 1] or close[i - 1] > fub[i - 1]) else fub[i - 1]
+        flb[i] = lb[i] if (lb[i] > flb[i - 1] or close[i - 1] < flb[i - 1]) else flb[i - 1]
+        if d == -1 and close[i] > fub[i]:
+            d = 1
+        elif d == 1 and close[i] < flb[i]:
+            d = -1
+        if i >= period:
+            direction[i] = d
+            line[i] = flb[i] if d == 1 else fub[i]
+    return line, direction
+
+# =====================================================================
 # 🔢  K-MEANS MFI
 # =====================================================================
 
