@@ -656,6 +656,24 @@ table.data-table tbody tr:hover .row-delete-btn {
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
+.line-hover canvas { cursor: ns-resize !important; }
+.seg button:disabled { opacity: 0.45; cursor: default; }
+.user-lines { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 12px; }
+.user-line-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 4px 3px 8px;
+  background: var(--bg-panel-raised); border: 1px solid var(--border); border-radius: 6px;
+}
+.line-price-input {
+  width: 92px; background: transparent; border: none; outline: none;
+  color: var(--text); font-family: var(--font-mono); font-size: 12px;
+}
+.line-price-input:focus { border-bottom: 1px solid var(--accent); }
+.chip-x {
+  background: none; border: none; color: var(--text-dim); cursor: pointer;
+  font-size: 15px; line-height: 1; padding: 0 4px;
+}
+.chip-x:hover { color: var(--short); }
 .seg {
   display: flex;
   border: 1px solid var(--border);

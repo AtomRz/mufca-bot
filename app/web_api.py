@@ -2994,6 +2994,51 @@ async def set_supertrend(body: SupertrendIn):
     return _supertrend_settings()
 
 
+class ChartLineIn(BaseModel):
+    id: str
+    price: float
+
+
+class ChartLinesIn(BaseModel):
+    ticker: str
+    lines: List[ChartLineIn]
+
+
+_LINE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+@app.get("/api/chart-lines")
+async def get_chart_lines(ticker: str):
+    """The horizontal lines the user placed on this pair's chart (Chart tab)."""
+    return {"lines": _cfg.CHART_LINES.get(ticker, [])}
+
+
+@app.post("/api/chart-lines")
+async def set_chart_lines(body: ChartLinesIn):
+    """Replace the whole list of lines for one pair (add / move / delete all go through here).
+    VISUAL ONLY: nothing in the signal path reads it. Other open dashboards get a `chart_lines` event."""
+    if body.ticker not in _cfg.TICKERS:
+        raise HTTPException(400, f"Unknown pair: {body.ticker}")
+    if len(body.lines) > _cfg.CHART_LINES_MAX:
+        raise HTTPException(400, f"At most {_cfg.CHART_LINES_MAX} lines per pair")
+    seen = set()
+    clean = []
+    for l in body.lines:
+        if not _LINE_ID_RE.match(l.id) or l.id in seen:
+            raise HTTPException(400, "Invalid or duplicate line id")
+        if not math.isfinite(l.price) or l.price <= 0:
+            raise HTTPException(400, "price must be a positive number")
+        seen.add(l.id)
+        clean.append({"id": l.id, "price": float(l.price)})
+    if clean:
+        _cfg.CHART_LINES[body.ticker] = clean
+    else:
+        _cfg.CHART_LINES.pop(body.ticker, None)
+    _cfg.save_chart_lines(_cfg.CHART_LINES)
+    await broadcast_event({"type": "chart_lines", "ticker": body.ticker})
+    return {"lines": clean}
+
+
 # =====================================================================
 # 🎨  CHART COLORS — purely visual, no need to reset state
 # =====================================================================
@@ -3020,6 +3065,7 @@ class ColorsIn(BaseModel):
     nwe_mid: Optional[str] = None
     supertrend_up: Optional[str] = None
     supertrend_down: Optional[str] = None
+    user_line: Optional[str] = None
 
 
 @app.post("/api/config/colors")

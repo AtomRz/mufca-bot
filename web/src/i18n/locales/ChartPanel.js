@@ -2,6 +2,9 @@
 export default {
   ru: {
     '{n} bars': '{n} баров',
+    '+ Line': '+ Линия',
+    'Delete line': 'Удалить линию',
+    'Add a horizontal line at the current price. Drag it up or down, or type a price below.': 'Добавить горизонтальную линию на текущей цене. Перетащите её вверх или вниз либо введите цену ниже.',
     'Bollinger': 'Боллинджер',
     'Support': 'Поддержка',
     'Resistance': 'Сопротивление',
@@ -25,6 +28,9 @@ export default {
   },
   ka: {
     '{n} bars': '{n} ბარი',
+    '+ Line': '+ ხაზი',
+    'Delete line': 'ხაზის წაშლა',
+    'Add a horizontal line at the current price. Drag it up or down, or type a price below.': 'დაამატეთ ჰორიზონტალური ხაზი მიმდინარე ფასზე. გადაიტანეთ ზევით ან ქვევით, ან ქვემოთ ჩაწერეთ ფასი.',
     'Bollinger': 'ბოლინჯერი',
     'Support': 'მხარდაჭერა',
     'Resistance': 'წინააღმდეგობა',

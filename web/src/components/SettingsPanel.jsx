@@ -1040,6 +1040,7 @@ export default function SettingsPanel({ config, onChanged }) {
             <h3 className="panel-title">{t('Chart Colors')}</h3>
             <ColorField label="FRAMA" value={colors.frama} onSave={(v) => saveColor('frama', v)} />
             <ColorField label="Bollinger Bands" value={colors.bb} onSave={(v) => saveColor('bb', v)} />
+            <ColorField label="Custom line" value={colors.user_line || '#4aa3ff'} onSave={(v) => saveColor('user_line', v)} />
             <ColorField label="Support" value={colors.support} onSave={(v) => saveColor('support', v)} />
             <ColorField label="Resistance" value={colors.resistance} onSave={(v) => saveColor('resistance', v)} />
             <ColorField label="POC / Value Area" value={colors.poc || '#e6c619'} onSave={(v) => saveColor('poc', v)} />

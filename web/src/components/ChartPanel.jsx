@@ -62,6 +62,8 @@ export const DEFAULT_COLORS = {
   // 🆕 Supertrend on the TA tab (configurable in Settings)
   supertrend_up: '#45d0a5',
   supertrend_down: '#f2637a',
+  // 🆕 user-drawn horizontal lines (configurable in Settings)
+  user_line: '#4aa3ff',
 }
 
 // Colours that can't come from CSS variables (lightweight-charts options and the overlay
@@ -108,6 +110,32 @@ function toLineData(times, values) {
   return out
 }
 
+const MAX_USER_LINES = 20
+const newLineId = () => Math.random().toString(36).slice(2, 10)
+const roundPrice = (p) => Number(Number(p).toPrecision(8))
+
+// price text box of a user line: type a number, Enter / leaving the box moves the line there
+function PriceInput({ value, onCommit }) {
+  const [text, setText] = useState(String(roundPrice(value)))
+  useEffect(() => { setText(String(roundPrice(value))) }, [value])
+  const commit = () => {
+    const v = Number(String(text).replace(',', '.'))
+    if (Number.isFinite(v) && v > 0) {
+      if (roundPrice(v) !== roundPrice(value)) onCommit(roundPrice(v))
+    } else {
+      setText(String(roundPrice(value)))
+    }
+  }
+  return (
+    <input
+      className="line-price-input" type="text" inputMode="decimal" value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+    />
+  )
+}
+
 export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticker, tf, onTickerChange, onTfChange, onLoadingChange }) {
   const { t } = useI18n()
   const { theme } = useTheme()
@@ -137,6 +165,143 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
   const C = useMemo(() => ({ ...DEFAULT_COLORS, ...(colors || {}) }), [colors])
   // CHoCH keeps the user's colour; only the untouched near-white default is swapped in the light theme
   const smcChoch = CT.choch && String(C.smc_choch).toLowerCase() === DEFAULT_CHOCH ? CT.choch : C.smc_choch
+
+  // ---- user horizontal lines: add / drag vertically / type a price -----------------------------
+  const [userLines, setUserLines] = useState([]) // [{ id, price }] of the current pair
+  const userLinesRef = useRef([])
+  userLinesRef.current = userLines
+  const userLinePlRef = useRef({})   // id -> lightweight-charts price line
+  const draggingRef = useRef(false)
+
+  const fetchUserLines = useCallback(() => {
+    if (!ticker) return
+    api.getChartLines(ticker).then((r) => { if (!draggingRef.current) setUserLines(r.lines || []) }).catch(() => {})
+  }, [ticker])
+  useEffect(() => {
+    setUserLines([]) // never show another pair's lines while the new ones load
+    fetchUserLines()
+  }, [fetchUserLines])
+  // another dashboard / device changed this pair's lines
+  useEffect(() => {
+    if (lastEvent?.type === 'chart_lines' && lastEvent.ticker === ticker) fetchUserLines()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastEvent])
+
+  const persistLines = useCallback((next) => {
+    setUserLines(next)
+    api.setChartLines(ticker, next).catch((e) => { setError(e.message); fetchUserLines() })
+  }, [ticker, fetchUserLines])
+  const persistRef = useRef(persistLines)
+  persistRef.current = persistLines
+
+  const addUserLine = () => {
+    if (userLines.length >= MAX_USER_LINES) return
+    const last = data?.candles?.length ? data.candles[data.candles.length - 1].close : null
+    if (!last) return
+    persistLines([...userLines, { id: newLineId(), price: roundPrice(last) }])
+  }
+  const setLinePrice = (id, price) => persistLines(userLines.map((l) => (l.id === id ? { ...l, price } : l)))
+  const removeUserLine = (id) => persistLines(userLines.filter((l) => l.id !== id))
+
+  // keep the chart's price lines in step with the list
+  useEffect(() => {
+    const candle = seriesRef.current.candle
+    if (!candle) return
+    const pls = userLinePlRef.current
+    for (const id of Object.keys(pls)) {
+      if (!userLines.some((l) => l.id === id)) {
+        try { candle.removePriceLine(pls[id]) } catch (_) {}
+        delete pls[id]
+      }
+    }
+    for (const l of userLines) {
+      if (pls[l.id]) pls[l.id].applyOptions({ price: l.price, color: C.user_line })
+      else pls[l.id] = candle.createPriceLine({
+        price: l.price, color: C.user_line, lineWidth: 1, lineStyle: LineStyle.Solid,
+        axisLabelVisible: true, title: '',
+      })
+    }
+  }, [userLines, C.user_line])
+
+  // grab a line (mouse or finger) and move it up / down; it stays where it is released
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return undefined
+    const HIT = 8 // px around the line that grabs it
+    let drag = null
+    const topOf = () => el.getBoundingClientRect().top
+    const lineAt = (y) => {
+      const candle = seriesRef.current.candle
+      if (!candle) return null
+      let best = null
+      let bestD = HIT + 1
+      for (const l of userLinesRef.current) {
+        const py = candle.priceToCoordinate(l.price)
+        if (py == null) continue
+        const d = Math.abs(py - y)
+        if (d < bestD) { best = l; bestD = d }
+      }
+      return best
+    }
+    const inPlot = (clientX) => {
+      let axisW = 60
+      try { axisW = chartRef.current.priceScale('right').width() || 60 } catch (_) {}
+      return clientX - el.getBoundingClientRect().left < el.clientWidth - axisW // not on the price axis
+    }
+    const begin = (clientX, clientY, ev, isTouch) => {
+      if (!inPlot(clientX)) return
+      const l = lineAt(clientY - topOf())
+      if (!l) return
+      drag = { id: l.id, price: l.price, moved: false }
+      draggingRef.current = true
+      chartRef.current?.applyOptions({ handleScroll: false, handleScale: false })
+      ev.stopPropagation() // the chart itself must not start panning
+      if (ev.cancelable) ev.preventDefault()
+      if (isTouch) window.AndroidChartBridge?.setChartTouching?.(true) // keep pull-to-refresh off
+    }
+    const move = (clientY, ev) => {
+      if (!drag) return
+      const p = seriesRef.current.candle?.coordinateToPrice(clientY - topOf())
+      if (p == null || !Number.isFinite(p) || p <= 0) return
+      drag.price = roundPrice(p)
+      drag.moved = true
+      userLinePlRef.current[drag.id]?.applyOptions({ price: drag.price })
+      if (ev.cancelable) ev.preventDefault()
+    }
+    const end = () => {
+      if (!drag) return
+      const d = drag
+      drag = null
+      draggingRef.current = false
+      try { chartRef.current?.applyOptions({ handleScroll: true, handleScale: true }) } catch (_) {}
+      if (d.moved) persistRef.current(userLinesRef.current.map((l) => (l.id === d.id ? { ...l, price: d.price } : l)))
+    }
+    const onMouseDown = (e) => { if (e.button === 0) begin(e.clientX, e.clientY, e, false) }
+    const onMouseMove = (e) => {
+      if (drag) { move(e.clientY, e); return }
+      el.classList.toggle('line-hover', inPlot(e.clientX) && !!lineAt(e.clientY - topOf()))
+    }
+    const onTouchStart = (e) => { if (e.touches.length === 1) begin(e.touches[0].clientX, e.touches[0].clientY, e, true) }
+    const onTouchMove = (e) => { if (drag && e.touches.length) move(e.touches[0].clientY, e) }
+    el.addEventListener('mousedown', onMouseDown, true)
+    el.addEventListener('touchstart', onTouchStart, { capture: true, passive: false })
+    el.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', end)
+    window.addEventListener('touchmove', onTouchMove, { passive: false })
+    window.addEventListener('touchend', end)
+    window.addEventListener('touchcancel', end)
+    return () => {
+      el.removeEventListener('mousedown', onMouseDown, true)
+      el.removeEventListener('touchstart', onTouchStart, { capture: true })
+      el.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', end)
+      window.removeEventListener('touchmove', onTouchMove)
+      window.removeEventListener('touchend', end)
+      window.removeEventListener('touchcancel', end)
+    }
+  }, [])
 
   const load = useCallback(() => {
     if (!ticker) return
@@ -818,7 +983,28 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
             <option key={n} value={n}>{t('{n} bars', { n })}</option>
           ))}
         </select>
+        <div className="seg">
+          <button
+            onClick={addUserLine}
+            disabled={!data?.candles?.length || userLines.length >= MAX_USER_LINES}
+            title={t('Add a horizontal line at the current price. Drag it up or down, or type a price below.')}
+          >
+            {t('+ Line')}
+          </button>
+        </div>
       </div>
+
+      {userLines.length > 0 && (
+        <div className="user-lines">
+          {userLines.map((l) => (
+            <span key={l.id} className="user-line-chip">
+              <span className="legend-dot" style={{ background: C.user_line }} />
+              <PriceInput value={l.price} onCommit={(v) => setLinePrice(l.id, v)} />
+              <button className="chip-x" onClick={() => removeUserLine(l.id)} aria-label={t('Delete line')} title={t('Delete line')}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
 
       {error && <div className="error-banner">{error}</div>}
 
