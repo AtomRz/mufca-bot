@@ -40,6 +40,7 @@ from indicators import (
     calculate_mfi,
     calculate_andean,
     calculate_ut_bot,
+    calculate_supertrend,
     run_kmeans_mfi,
     run_kmeans_mfi_rolling,
     heikin_ashi,
@@ -257,7 +258,7 @@ def clear_htf_cache():
 async def get_htf_trend(exchange: ccxt.Exchange, ticker: str) -> int:
     """Trend of the HTF (1d by default) for the top-bar badge: 1 up, -1 down, 0 unknown.
 
-    Direction of the Supertrend (the same one the web TA tab draws, trendlines.supertrend)
+    Direction of the Supertrend (the same one the web TA tab draws, indicators.calculate_supertrend, with the Settings parameters)
     on the last CLOSED HTF bar. Informational only: no filter or signal uses it (the HTF
     filter keeps using the FRAMA-based get_htf_bias()).
     """
@@ -267,7 +268,6 @@ async def get_htf_trend(exchange: ccxt.Exchange, ticker: str) -> int:
     if cached is not None:
         return cached
     try:
-        from trendlines import supertrend
         bars = await safe_fetch_ohlcv(exchange, ticker, htf, limit=150)
         if not bars:
             return 0
@@ -275,9 +275,9 @@ async def get_htf_trend(exchange: ccxt.Exchange, ticker: str) -> int:
         if not validate_dataframe(df_htf, 50):
             return 0
         closed = df_htf.iloc[:-1]  # drop the still-forming bar
-        _, direction = supertrend(
+        _, direction = calculate_supertrend(
             closed["high"].to_numpy(dtype=float), closed["low"].to_numpy(dtype=float),
-            closed["close"].to_numpy(dtype=float),
+            closed["close"].to_numpy(dtype=float), _cfg.SUPERTREND_PERIOD, _cfg.SUPERTREND_MULT,
         )
         trend = int(direction[-1])
         _htf_cache.set(cache_key, trend)

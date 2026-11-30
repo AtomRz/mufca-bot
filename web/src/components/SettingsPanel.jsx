@@ -299,6 +299,7 @@ export default function SettingsPanel({ config, onChanged }) {
   const saveZones = (field, value) => run(`zones_${field}`, () => api.setZones({ [field]: value }))
   const saveSmc = (field, value) => run(`smc_${field}`, () => api.setSmcOverlay({ [field]: value }))
   const saveNwe = (field, value) => run(`nwe_${field}`, () => api.setNwe({ [field]: value }))
+  const saveSupertrend = (field, value) => run(`supertrend_${field}`, () => api.setSupertrend({ [field]: value }))
 
   return (
     <div>
@@ -1011,6 +1012,27 @@ export default function SettingsPanel({ config, onChanged }) {
             <ColorField label="NWE middle line" value={colors.nwe_mid || '#8b93a1'} onSave={(v) => saveColor('nwe_mid', v)} />
             <p style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 10 }}>
               {t('Shown on the TA tab (switch the layer on there), calculated on closed daily candles. Purely visual: nothing here is read by signals, filters, TP/SL or confidence. The Smoothing switch is on the TA tab itself.')}
+            </p>
+          </div>
+
+          <div className="panel">
+            <h3 className="panel-title">{t('Supertrend (TA tab)')}</h3>
+            <NumberField
+              label="ATR period" hint="2–100 bars; shorter = line hugs price and flips sooner"
+              value={config.supertrend?.period ?? 10}
+              min={2} max={100} busyKey="supertrend_period" busy={busy}
+              onSave={(v) => saveSupertrend('period', v)}
+            />
+            <NumberField
+              label="ATR multiplier" hint="0.5–10; distance of the line from price = multiplier × ATR"
+              value={config.supertrend?.mult ?? 3}
+              min={0.5} max={10} step={0.1} busyKey="supertrend_mult" busy={busy}
+              onSave={(v) => saveSupertrend('mult', v)}
+            />
+            <ColorField label="Supertrend uptrend" value={colors.supertrend_up || '#45d0a5'} onSave={(v) => saveColor('supertrend_up', v)} />
+            <ColorField label="Supertrend downtrend" value={colors.supertrend_down || '#f2637a'} onSave={(v) => saveColor('supertrend_down', v)} />
+            <p style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 10 }}>
+              {t('Shown on the TA tab (switch the layer on there), calculated on closed candles. The same Supertrend on the daily timeframe sets the colour of the HTF badge in the top bar. Purely visual: nothing here is read by signals, filters, TP/SL or confidence.')}
             </p>
           </div>
 

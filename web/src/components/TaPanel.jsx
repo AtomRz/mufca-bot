@@ -116,7 +116,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     if (!lastEvent || !ticker || document.hidden) return
     if (lastEvent.type === 'scan_tick' && Date.now() - lastLoadRef.current >= REFRESH_MIN_MS) loadRef.current()
     // bandwidth / multiplier / window changed in Settings: the envelope has to be recalculated
-    if (lastEvent.type === 'config_changed' && lastEvent.key === 'nwe') loadRef.current()
+    if (lastEvent.type === 'config_changed' && (lastEvent.key === 'nwe' || lastEvent.key === 'supertrend')) loadRef.current()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastEvent])
 
@@ -296,7 +296,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     if (layers.supertrend && data.supertrend) {
       // Whitespace points don't break a line series here, so every unbroken run of one direction
       // gets its own series: the line really stops at a flip instead of bridging to the next run.
-      for (const [side, color] of [['up', C.candle_up], ['down', C.candle_down]]) {
+      for (const [side, color] of [['up', C.supertrend_up], ['down', C.supertrend_down]]) {
         const runs = []
         let cur = []
         for (const p of data.supertrend[side] || []) {
@@ -484,7 +484,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         {layers.ema50 && <span><span className="legend-dot" style={{ background: EMA_COLORS.ema50 }} />EMA 50</span>}
         {layers.ema200 && <span><span className="legend-dot" style={{ background: EMA_COLORS.ema200 }} />EMA 200</span>}
         {layers.supertrend && data?.supertrend && (
-          <span><span className="legend-dot" style={{ background: C.candle_up }} /><span className="legend-dot" style={{ background: C.candle_down, marginLeft: -2 }} />Supertrend</span>
+          <span><span className="legend-dot" style={{ background: C.supertrend_up }} /><span className="legend-dot" style={{ background: C.supertrend_down, marginLeft: -2 }} />Supertrend</span>
         )}
         {layers.nwe && data?.nwe && (
           <span>

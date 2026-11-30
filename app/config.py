@@ -896,6 +896,32 @@ NWE_WINDOW = _nwe_config["window"]
 NWE_STYLE = _nwe_config["style"]
 NWE_SHOW_MID = _nwe_config["show_mid"]
 
+# 🆕 Supertrend on the web TA tab (indicators.calculate_supertrend()): ATR period and multiplier. Its
+# daily direction also colours the top-bar HTF badge (signals.get_htf_trend). The two line colours live
+# with the other chart colours (supertrend_up / supertrend_down in chart_colors.json). VISUAL ONLY -
+# no filter or signal reads it. Editable at runtime via /api/config/supertrend (no restart, no state reset).
+SUPERTREND_FILE = os.path.join(DATA_DIR, "supertrend.json")
+SUPERTREND_LIMITS = {"period": (2, 100), "mult": (0.5, 10.0)}
+_SUPERTREND_DEFAULTS = {
+    "period": 10,        # ATR length, in bars
+    "mult": 3.0,         # band distance = mult x ATR
+}
+
+def load_supertrend_config() -> dict:
+    out = _load_typed(SUPERTREND_FILE, _SUPERTREND_DEFAULTS)
+    for k, (lo, hi) in SUPERTREND_LIMITS.items():     # hand-edited file: out-of-range value -> default
+        if not (lo <= out[k] <= hi):
+            logger.error(f"[CONFIG] supertrend.json[{k!r}]={out[k]!r} outside {lo}..{hi} - using default")
+            out[k] = _SUPERTREND_DEFAULTS[k]
+    return out
+
+def save_supertrend_config(data: dict):
+    safe_json_save(SUPERTREND_FILE, data)
+
+_supertrend_config = load_supertrend_config()
+SUPERTREND_PERIOD = _supertrend_config["period"]
+SUPERTREND_MULT = _supertrend_config["mult"]
+
 # =====================================================================
 # 📊  VOLUME PROFILE (POC / Value Area)
 # =====================================================================
@@ -1662,6 +1688,9 @@ _COLOR_DEFAULTS = {
     "nwe_upper": "#45d0a5",
     "nwe_lower": "#f2637a",
     "nwe_mid": "#8b93a1",
+    # 🆕 Supertrend on the web TA tab
+    "supertrend_up": "#45d0a5",
+    "supertrend_down": "#f2637a",
 }
 
 def load_colors() -> dict:

@@ -38,6 +38,8 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from indicators import calculate_supertrend
+
 logger = logging.getLogger(__name__)
 
 # Defaults; config.py exposes the same names with a TA_ prefix (see params_from_config).
@@ -71,7 +73,6 @@ DEFAULTS: Dict[str, float] = {
 MIN_BARS = 60  # fewer closed bars than this: nothing is computed
 
 EMA_PERIODS = (50, 200)
-SUPERTREND = {"period": 10, "mult": 3.0}   # TradingView defaults; also colours the top-bar HTF badge (signals.get_htf_trend)
 EMA_WARMUP_BARS = 400      # extra bars fetched beyond the displayed ones (EMA 200 settling, NWE window)
 
 # Timeframes the web TA tab can show. Seconds per bar is used by the UI to extend the time axis for projections.
@@ -317,43 +318,13 @@ def ema_series(close: np.ndarray, period: int) -> np.ndarray:
     return out
 
 
-def supertrend(high: np.ndarray, low: np.ndarray, close: np.ndarray,
-               period: int = None, mult: float = None) -> Tuple[np.ndarray, np.ndarray]:
-    """Supertrend (ATR bands around hl2, TradingView formulation, Wilder ATR).
-    Returns (line, direction): direction +1 = uptrend (line under price), -1 = downtrend (line above).
-    The first `period` values are NaN in `line` (ATR still warming up) and direction is 0 there."""
-    period = int(period or SUPERTREND["period"])
-    mult = float(mult or SUPERTREND["mult"])
-    n = len(close)
-    line = np.full(n, np.nan)
-    direction = np.zeros(n, dtype=int)
-    if n <= period:
-        return line, direction
-    atr = _atr_abs(high, low, close, period)
-    hl2 = (high + low) / 2.0
-    ub, lb = hl2 + mult * atr, hl2 - mult * atr
-    fub, flb = ub.copy(), lb.copy()
-    d = 1
-    for i in range(1, n):
-        fub[i] = ub[i] if (ub[i] < fub[i - 1] or close[i - 1] > fub[i - 1]) else fub[i - 1]
-        flb[i] = lb[i] if (lb[i] > flb[i - 1] or close[i - 1] < flb[i - 1]) else flb[i - 1]
-        if d == -1 and close[i] > fub[i]:
-            d = 1
-        elif d == 1 and close[i] < flb[i]:
-            d = -1
-        if i >= period:
-            direction[i] = d
-            line[i] = flb[i] if d == 1 else fub[i]
-    return line, direction
-
-
-def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int) -> Dict:
+def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int, period: int = 10, mult: float = 3.0) -> Dict:
     """Supertrend of the CLOSED bars for the TA tab: two series (up / down) with null where the other
     side is active so the UI can break the line at a flip, plus a summary of the latest state."""
     h = closed["high"].to_numpy(dtype=float)
     lo = closed["low"].to_numpy(dtype=float)
     c = closed["close"].to_numpy(dtype=float)
-    line, direction = supertrend(h, lo, c)
+    line, direction = calculate_supertrend(h, lo, c, period, mult)
     last = len(c) - 1
     up, down = [], []
     for i in range(max(0, show_from), len(c)):
@@ -374,7 +345,7 @@ def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int) -> D
             "dist_pct": round(float((c[last] / line[last] - 1.0) * 100.0), 2),
             "bars_since_flip": int(last - k),   # 0 = flipped on the latest closed bar
         }
-    return {"params": dict(SUPERTREND), "up": up, "down": down, "summary": summary}
+    return {"params": {"period": int(period), "mult": float(mult)}, "up": up, "down": down, "summary": summary}
 
 
 def ma_summary(close: np.ndarray, ts_s: np.ndarray, ema: Dict[int, np.ndarray]) -> Dict:
@@ -729,5 +700,6 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: 
         "ma": ma_summary(c_close, c_ts, ema),
         "candle_patterns": candle_patterns,
         "nwe": nwe,
-        "supertrend": supertrend_json(closed, c_ts, max(0, show_from)),
+        "supertrend": supertrend_json(closed, c_ts, max(0, show_from),
+                                      getattr(cfg, "SUPERTREND_PERIOD", 10), getattr(cfg, "SUPERTREND_MULT", 3.0)),
     }
