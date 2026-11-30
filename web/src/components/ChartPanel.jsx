@@ -19,6 +19,20 @@ function writePref(key, value) {
 
 const TIMEFRAMES = ['1h', '4h']
 
+// timeframe string ('15m', '4h', '1d', ...) -> seconds; null if unknown
+function tfSeconds(tf) {
+  const m = /^(\d+)([mhdw])$/.exec(String(tf || ''))
+  if (!m) return null
+  return Number(m[1]) * { m: 60, h: 3600, d: 86400, w: 604800 }[m[2]]
+}
+// seconds -> 'MM:SS' or 'H:MM:SS'
+function fmtCountdown(sec) {
+  const h = Math.floor(sec / 3600)
+  const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, '0')
+  const ss = String(sec % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
 export const DEFAULT_COLORS = {
   frama: '#e8a33d',
   bb: '#7c8797',
@@ -104,6 +118,8 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
   const chartRef = useRef(null)
   const seriesRef = useRef({})
   const canvasRef = useRef(null) // 🆕 overlay canvas for the volume-profile histogram
+  const countdownRef = useRef(null) // candle-close countdown badge under the last-price label
+  const lastCandleRef = useRef(null) // last shown candle (for the badge's position/colour)
   const vpDataRef = useRef(null) // 🆕 latest { poc, vah, val, bins } for on-demand redraw
   const zonesDataRef = useRef(null) // 🆕 latest { demand, supply } for on-demand label redraw
   const smcLabelsRef = useRef(null) // 🆕 latest { breaks: [...], fvgs: [...] } label anchors for the SMC overlay
@@ -528,6 +544,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     }
 
     s.candle.setData(data.candles)
+    lastCandleRef.current = data.candles.length ? data.candles[data.candles.length - 1] : null
     s.framaMid.setData(toLineData(times, data.frama))
     s.framaUpper.setData(toLineData(times, data.frama_upper))
     s.framaLower.setData(toLineData(times, data.frama_lower))
@@ -756,6 +773,35 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, theme])
 
+  // Candle-close countdown, drawn right under the last-price label on the price axis.
+  // Candles are aligned to the UTC epoch (same as Gate), so the time left is
+  // computed from the clock alone and doesn't depend on the latest data refresh.
+  useEffect(() => {
+    const secs = tfSeconds(tf)
+    const el = countdownRef.current
+    if (!el || !secs) { if (el) el.style.display = 'none'; return undefined }
+    const tick = () => {
+      const s = seriesRef.current
+      const c = lastCandleRef.current
+      const chart = chartRef.current
+      if (!s.candle || !c || !chart) { el.style.display = 'none'; return }
+      const y = s.candle.priceToCoordinate(c.close)
+      if (y == null) { el.style.display = 'none'; return }
+      const now = Math.floor(Date.now() / 1000)
+      const left = secs - (now % secs)
+      let w = 60
+      try { w = chart.priceScale('right').width() || 60 } catch (_) {}
+      el.textContent = fmtCountdown(left)
+      el.style.width = `${w}px`
+      el.style.top = `${8 + y + 11}px`
+      el.style.background = c.close >= c.open ? C.candle_up : C.candle_down
+      el.style.display = 'block'
+    }
+    tick()
+    const id = setInterval(tick, 1000)
+    return () => clearInterval(id)
+  }, [tf, data, C])
+
   return (
     <div>
       <div className="chart-toolbar">
@@ -788,6 +834,15 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
         <canvas
           ref={canvasRef}
           style={{ position: 'absolute', top: 8, left: 8, pointerEvents: 'none' }}
+        />
+        <div
+          ref={countdownRef}
+          className="mono"
+          style={{
+            position: 'absolute', right: 8, display: 'none', textAlign: 'center',
+            fontSize: 11, lineHeight: '16px', color: '#fff', pointerEvents: 'none',
+            borderRadius: 2, zIndex: 3,
+          }}
         />
       </div>
 
