@@ -294,16 +294,23 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     }
 
     if (layers.supertrend && data.supertrend) {
+      // Whitespace points don't break a line series here, so every unbroken run of one direction
+      // gets its own series: the line really stops at a flip instead of bridging to the next run.
       for (const [side, color] of [['up', C.candle_up], ['down', C.candle_down]]) {
-        const pts = data.supertrend[side]
-        if (!pts?.length) continue
-        const ser = chart.addLineSeries({
-          color, lineWidth: 2,
-          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
-        })
-        // null = the other side is active on that bar -> whitespace, so the line breaks at a flip
-        ser.setData(pts.map((p) => (p.value == null ? { time: p.time } : p)))
-        s.extras.push(ser)
+        const runs = []
+        let cur = []
+        for (const p of data.supertrend[side] || []) {
+          if (p.value == null) { if (cur.length) { runs.push(cur); cur = [] } } else cur.push(p)
+        }
+        if (cur.length) runs.push(cur)
+        for (const pts of runs) {
+          const ser = chart.addLineSeries({
+            color, lineWidth: 2,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+          })
+          ser.setData(pts)
+          s.extras.push(ser)
+        }
       }
     }
 
