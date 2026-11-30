@@ -2999,6 +2999,8 @@ class ChartLineIn(BaseModel):
     price: float
     color: Optional[str] = None   # #RRGGBB; empty = the default "Custom line" colour from Settings
     title: Optional[str] = None   # short label shown on the price axis
+    width: Optional[int] = None   # 1..4 px (empty = 1)
+    style: Optional[str] = None   # solid / dashed / dotted (empty = solid)
 
 
 class ChartLinesIn(BaseModel):
@@ -3041,6 +3043,14 @@ async def set_chart_lines(body: ChartLinesIn):
             raise HTTPException(400, f"title is at most {_cfg.CHART_LINE_TITLE_MAX} characters")
         if title:
             item["title"] = title
+        if l.width is not None:
+            if l.width not in _cfg.CHART_LINE_WIDTHS:
+                raise HTTPException(400, f"width must be one of {', '.join(map(str, _cfg.CHART_LINE_WIDTHS))}")
+            item["width"] = l.width
+        if l.style:
+            if l.style not in _cfg.CHART_LINE_STYLES:
+                raise HTTPException(400, f"style must be one of {', '.join(_cfg.CHART_LINE_STYLES)}")
+            item["style"] = l.style
         clean.append(item)
     if clean:
         _cfg.CHART_LINES[body.ticker] = clean

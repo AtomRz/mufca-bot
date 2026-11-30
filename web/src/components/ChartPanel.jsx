@@ -111,6 +111,7 @@ function toLineData(times, values) {
 }
 
 const MAX_USER_LINES = 20
+const LINE_STYLES = { solid: LineStyle.Solid, dashed: LineStyle.Dashed, dotted: LineStyle.Dotted }
 const newLineId = () => Math.random().toString(36).slice(2, 10)
 const roundPrice = (p) => Number(Number(p).toPrecision(8))
 
@@ -253,9 +254,12 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
       }
     }
     for (const l of userLines) {
-      const opts = { price: l.price, color: l.color || C.user_line, title: l.title || '' }
+      const opts = {
+        price: l.price, color: l.color || C.user_line, title: l.title || '',
+        lineWidth: l.width || 1, lineStyle: LINE_STYLES[l.style] ?? LineStyle.Solid,
+      }
       if (pls[l.id]) pls[l.id].applyOptions(opts)
-      else pls[l.id] = candle.createPriceLine({ ...opts, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true })
+      else pls[l.id] = candle.createPriceLine({ ...opts, axisLabelVisible: true })
     }
   }, [userLines, C.user_line])
 
@@ -1037,6 +1041,14 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
               <LineColorSwatch value={l.color || C.user_line} onCommit={(v) => patchUserLine(l.id, { color: v })} label={t('Line colour')} />
               <PriceInput value={l.price} onCommit={(v) => patchUserLine(l.id, { price: v })} />
               <LineTitleInput value={l.title} onCommit={(v) => patchUserLine(l.id, { title: v })} placeholder={t('Title')} />
+              <select className="line-select" value={l.style || 'solid'} onChange={(e) => patchUserLine(l.id, { style: e.target.value })} aria-label={t('Line style')} title={t('Line style')}>
+                <option value="solid">───</option>
+                <option value="dashed">╌╌╌</option>
+                <option value="dotted">┈┈┈</option>
+              </select>
+              <select className="line-select" value={l.width || 1} onChange={(e) => patchUserLine(l.id, { width: Number(e.target.value) })} aria-label={t('Line width')} title={t('Line width')}>
+                {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w} px</option>)}
+              </select>
               <button className="chip-x" onClick={() => removeUserLine(l.id)} aria-label={t('Delete line')} title={t('Delete line')}>×</button>
             </span>
           ))}
