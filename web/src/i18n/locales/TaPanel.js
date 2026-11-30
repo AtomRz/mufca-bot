@@ -76,6 +76,9 @@ export default {
     'Death cross': 'Крест смерти',
     'NW Envelope': 'NW Envelope (Надарая — Уотсона)',
     'Smoothing': 'Сглаживание',
+    'Uptrend': 'Восходящий тренд',
+    'Downtrend': 'Нисходящий тренд',
+    'flipped {n} bars ago': 'разворот {n} баров назад',
     'Smoothing on: the kernel looks both ways inside the window, so the newest bars are redrawn when a new bar closes (as on TradingView). Off: only past bars are used and nothing is redrawn.':
       'Сглаживание включено: ядро смотрит в обе стороны внутри окна, поэтому последние бары перерисовываются при закрытии нового (как на TradingView). Выключено: используются только прошлые бары, ничего не перерисовывается.',
     'smoothed': 'сглаженный',
@@ -162,6 +165,9 @@ export default {
     'Death cross': 'სიკვდილის ჯვარი',
     'NW Envelope': 'NW Envelope (ნადარაია — უოტსონი)',
     'Smoothing': 'გასწორება',
+    'Uptrend': 'აღმავალი ტრენდი',
+    'Downtrend': 'დაღმავალი ტრენდი',
+    'flipped {n} bars ago': 'შებრუნება {n} ბარის წინ',
     'Smoothing on: the kernel looks both ways inside the window, so the newest bars are redrawn when a new bar closes (as on TradingView). Off: only past bars are used and nothing is redrawn.':
       'გასწორება ჩართულია: ბირთვი ფანჯარაში ორივე მიმართულებით იყურება, ამიტომ ბოლო ბარები ახალი ბარის დახურვისას თავიდან იხატება (როგორც TradingView-ზე). გამორთული: გამოიყენება მხოლოდ წინა ბარები და არაფერი იხატება თავიდან.',
     'smoothed': 'გასწორებული',
