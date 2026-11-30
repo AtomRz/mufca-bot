@@ -111,6 +111,7 @@ function toLineData(times, values) {
 }
 
 const MAX_USER_LINES = 20
+const LINE_STYLES = { solid: LineStyle.Solid, dashed: LineStyle.Dashed, dotted: LineStyle.Dotted }
 const newLineId = () => Math.random().toString(36).slice(2, 10)
 const roundPrice = (p) => Number(Number(p).toPrecision(8))
 
@@ -133,6 +134,43 @@ function PriceInput({ value, onCommit }) {
       onBlur={commit}
       onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
     />
+  )
+}
+
+// short free-text label of a user line (shown on the price axis); Enter / leaving the box saves it
+function LineTitleInput({ value, onCommit, placeholder }) {
+  const [text, setText] = useState(value || '')
+  useEffect(() => { setText(value || '') }, [value])
+  const commit = () => { if (text.trim() !== (value || '')) onCommit(text.trim()) }
+  return (
+    <input
+      className="line-title-input" type="text" maxLength={32} value={text} placeholder={placeholder}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+    />
+  )
+}
+
+// colour square of a user line: click it to pick a colour (saved shortly after the last change)
+function LineColorSwatch({ value, onCommit, label }) {
+  const [color, setColor] = useState(value)
+  const timer = useRef(null)
+  useEffect(() => { setColor(value) }, [value])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const change = (v) => {
+    setColor(v)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => onCommit(v), 500)
+  }
+  return (
+    <label className="line-color" style={{ background: color }} title={label}>
+      <input
+        type="color" value={color} aria-label={label}
+        onChange={(e) => change(e.target.value)}
+        onBlur={() => { clearTimeout(timer.current); if (color !== value) onCommit(color) }}
+      />
+    </label>
   )
 }
 
@@ -200,7 +238,8 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     if (!last) return
     persistLines([...userLines, { id: newLineId(), price: roundPrice(last) }])
   }
-  const setLinePrice = (id, price) => persistLines(userLines.map((l) => (l.id === id ? { ...l, price } : l)))
+  // patch one line's fields ({ price } / { color } / { title }); reads the latest list so a delayed save never reverts a newer change
+  const patchUserLine = (id, patch) => persistRef.current(userLinesRef.current.map((l) => (l.id === id ? { ...l, ...patch } : l)))
   const removeUserLine = (id) => persistLines(userLines.filter((l) => l.id !== id))
 
   // keep the chart's price lines in step with the list
@@ -215,11 +254,12 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
       }
     }
     for (const l of userLines) {
-      if (pls[l.id]) pls[l.id].applyOptions({ price: l.price, color: C.user_line })
-      else pls[l.id] = candle.createPriceLine({
-        price: l.price, color: C.user_line, lineWidth: 1, lineStyle: LineStyle.Solid,
-        axisLabelVisible: true, title: '',
-      })
+      const opts = {
+        price: l.price, color: l.color || C.user_line, title: l.title || '',
+        lineWidth: l.width || 1, lineStyle: LINE_STYLES[l.style] ?? LineStyle.Solid,
+      }
+      if (pls[l.id]) pls[l.id].applyOptions(opts)
+      else pls[l.id] = candle.createPriceLine({ ...opts, axisLabelVisible: true })
     }
   }, [userLines, C.user_line])
 
@@ -998,8 +1038,17 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
         <div className="user-lines">
           {userLines.map((l) => (
             <span key={l.id} className="user-line-chip">
-              <span className="legend-dot" style={{ background: C.user_line }} />
-              <PriceInput value={l.price} onCommit={(v) => setLinePrice(l.id, v)} />
+              <LineColorSwatch value={l.color || C.user_line} onCommit={(v) => patchUserLine(l.id, { color: v })} label={t('Line colour')} />
+              <PriceInput value={l.price} onCommit={(v) => patchUserLine(l.id, { price: v })} />
+              <LineTitleInput value={l.title} onCommit={(v) => patchUserLine(l.id, { title: v })} placeholder={t('Title')} />
+              <select className="line-select" value={l.style || 'solid'} onChange={(e) => patchUserLine(l.id, { style: e.target.value })} aria-label={t('Line style')} title={t('Line style')}>
+                <option value="solid">───</option>
+                <option value="dashed">╌╌╌</option>
+                <option value="dotted">┈┈┈</option>
+              </select>
+              <select className="line-select" value={l.width || 1} onChange={(e) => patchUserLine(l.id, { width: Number(e.target.value) })} aria-label={t('Line width')} title={t('Line width')}>
+                {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w} px</option>)}
+              </select>
               <button className="chip-x" onClick={() => removeUserLine(l.id)} aria-label={t('Delete line')} title={t('Delete line')}>×</button>
             </span>
           ))}
