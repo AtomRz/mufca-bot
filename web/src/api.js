@@ -267,6 +267,9 @@ export const api = {
     request('/api/config/smc-overlay', { method: 'POST', body: JSON.stringify(patch) }),
   setNwe: (patch) =>
     request('/api/config/nwe', { method: 'POST', body: JSON.stringify(patch) }),
+  getChartLines: (ticker) => request(`/api/chart-lines?ticker=${encodeURIComponent(ticker)}`),
+  setChartLines: (ticker, lines) =>
+    request('/api/chart-lines', { method: 'POST', body: JSON.stringify({ ticker, lines }) }),
   setSupertrend: (patch) =>
     request('/api/config/supertrend', { method: 'POST', body: JSON.stringify(patch) }),
   getHistorySummary: (origin = 'all') => request(`/api/history/summary?origin=${origin}`),

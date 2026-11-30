@@ -1691,6 +1691,8 @@ _COLOR_DEFAULTS = {
     # 🆕 Supertrend on the web TA tab
     "supertrend_up": "#45d0a5",
     "supertrend_down": "#f2637a",
+    # 🆕 user-drawn horizontal lines on the web Chart tab
+    "user_line": "#4aa3ff",
 }
 
 def load_colors() -> dict:
@@ -1709,6 +1711,38 @@ def save_colors(data: dict):
     safe_json_save(COLORS_FILE, data)
 
 CHART_COLORS: dict = load_colors()
+
+# =====================================================================
+# 📏  USER HORIZONTAL LINES (web Chart tab)
+# =====================================================================
+# Lines the user drops on the chart (drag vertically or type a price). One list per pair, shared by every
+# timeframe and every device (stored server-side, pushed to other open dashboards). VISUAL ONLY.
+CHART_LINES_FILE = os.path.join(DATA_DIR, "chart_lines.json")
+CHART_LINES_MAX = 20     # per pair
+
+def load_chart_lines() -> dict:
+    raw = safe_json_load(CHART_LINES_FILE, {})
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for ticker, lines in raw.items():
+        good = []
+        for l in (lines if isinstance(lines, list) else []):
+            try:
+                price = float(l["price"])
+                lid = str(l["id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if math.isfinite(price) and price > 0 and lid:
+                good.append({"id": lid, "price": price})
+        if good:
+            out[str(ticker)] = good[:CHART_LINES_MAX]
+    return out
+
+def save_chart_lines(data: dict):
+    safe_json_save(CHART_LINES_FILE, data)
+
+CHART_LINES: dict = load_chart_lines()
 
 # =====================================================================
 # 📱  REGISTERED DEVICES (Android push, FCM tokens)
