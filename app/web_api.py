@@ -2997,6 +2997,8 @@ async def set_supertrend(body: SupertrendIn):
 class ChartLineIn(BaseModel):
     id: str
     price: float
+    color: Optional[str] = None   # #RRGGBB; empty = the default "Custom line" colour from Settings
+    title: Optional[str] = None   # short label shown on the price axis
 
 
 class ChartLinesIn(BaseModel):
@@ -3029,7 +3031,17 @@ async def set_chart_lines(body: ChartLinesIn):
         if not math.isfinite(l.price) or l.price <= 0:
             raise HTTPException(400, "price must be a positive number")
         seen.add(l.id)
-        clean.append({"id": l.id, "price": float(l.price)})
+        item = {"id": l.id, "price": float(l.price)}
+        if l.color:
+            if not _HEX_RE.match(l.color):
+                raise HTTPException(400, "color must be in #RRGGBB format")
+            item["color"] = l.color
+        title = (l.title or "").strip()
+        if len(title) > _cfg.CHART_LINE_TITLE_MAX:
+            raise HTTPException(400, f"title is at most {_cfg.CHART_LINE_TITLE_MAX} characters")
+        if title:
+            item["title"] = title
+        clean.append(item)
     if clean:
         _cfg.CHART_LINES[body.ticker] = clean
     else:

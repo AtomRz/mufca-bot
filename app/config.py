@@ -1719,6 +1719,7 @@ CHART_COLORS: dict = load_colors()
 # timeframe and every device (stored server-side, pushed to other open dashboards). VISUAL ONLY.
 CHART_LINES_FILE = os.path.join(DATA_DIR, "chart_lines.json")
 CHART_LINES_MAX = 20     # per pair
+CHART_LINE_TITLE_MAX = 32
 
 def load_chart_lines() -> dict:
     raw = safe_json_load(CHART_LINES_FILE, {})
@@ -1734,7 +1735,14 @@ def load_chart_lines() -> dict:
             except (KeyError, TypeError, ValueError):
                 continue
             if math.isfinite(price) and price > 0 and lid:
-                good.append({"id": lid, "price": price})
+                item = {"id": lid, "price": price}
+                color, title = l.get("color"), l.get("title")
+                if isinstance(color, str) and len(color) == 7 and color[0] == "#" \
+                        and all(c in "0123456789abcdefABCDEF" for c in color[1:]):
+                    item["color"] = color
+                if isinstance(title, str) and title.strip():
+                    item["title"] = title.strip()[:CHART_LINE_TITLE_MAX]
+                good.append(item)
         if good:
             out[str(ticker)] = good[:CHART_LINES_MAX]
     return out
