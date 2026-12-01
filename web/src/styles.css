@@ -751,6 +751,29 @@ select.seg-select option {
 .chart-wrap {
   position: relative;
 }
+.ohlc-box {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--bg-panel-raised);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  pointer-events: none;
+}
+.ohlc-cell b {
+  color: var(--text-dim);
+  font-weight: 500;
+  margin-right: 3px;
+}
+.ohlc-up { color: var(--long); }
+.ohlc-down { color: var(--short); }
 .chart-legend {
   display: flex;
   gap: 16px;

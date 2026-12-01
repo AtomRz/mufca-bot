@@ -187,6 +187,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
   const chartRef = useRef(null)
   const seriesRef = useRef({})
   const canvasRef = useRef(null) // 🆕 overlay canvas for the volume-profile histogram
+  const ohlcRef = useRef(null)   // hovered-candle O/H/L/C box (updated straight in the DOM, no re-render per mouse move)
   const vpDataRef = useRef(null) // 🆕 latest { poc, vah, val, bins } for on-demand redraw
   const zonesDataRef = useRef(null) // 🆕 latest { demand, supply } for on-demand label redraw
   const smcLabelsRef = useRef(null) // 🆕 latest { breaks: [...], fvgs: [...] } label anchors for the SMC overlay
@@ -651,6 +652,38 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     chart.timeScale().subscribeVisibleLogicalRangeChange(vpRedraw)
     chart.subscribeCrosshairMove(vpRedraw)
 
+    // Hovered candle's open / high / low / close. Written straight into the DOM box so a
+    // mouse move never re-renders this big component; the box hides when the crosshair
+    // leaves the candles (or sits on a gap with no bar).
+    const fmtPx = (p) => {
+      const a = Math.abs(p)
+      return p.toLocaleString('en-US', { minimumFractionDigits: a >= 100 ? 2 : a >= 1 ? 4 : 6, maximumFractionDigits: a >= 100 ? 2 : a >= 1 ? 4 : 6 })
+    }
+    const onOhlcMove = (param) => {
+      const el = ohlcRef.current
+      if (!el) return
+      const bar = param && param.seriesData ? param.seriesData.get(candle) : null
+      if (!bar || bar.open === undefined) { el.style.display = 'none'; return }
+      const up = bar.close >= bar.open
+      const chg = bar.open ? ((bar.close - bar.open) / bar.open) * 100 : 0
+      const cells = [['O', bar.open], ['H', bar.high], ['L', bar.low], ['C', bar.close]]
+      el.textContent = ''
+      for (const [k, v] of cells) {
+        const sp = document.createElement('span')
+        sp.className = 'ohlc-cell'
+        const lab = document.createElement('b')
+        lab.textContent = k
+        sp.append(lab, fmtPx(v))
+        el.appendChild(sp)
+      }
+      const ch = document.createElement('span')
+      ch.className = 'ohlc-cell ' + (up ? 'ohlc-up' : 'ohlc-down')
+      ch.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%'
+      el.appendChild(ch)
+      el.style.display = 'flex'
+    }
+    chart.subscribeCrosshairMove(onOhlcMove)
+
     // 🆕 FIX (Android client): in the Android app, the WebView is wrapped in
     // SwipeRefreshLayout — a vertical swipe on the chart competed with
     // pull-to-refresh for the same gesture (sometimes panning the chart,
@@ -673,6 +706,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
       window.removeEventListener('resize', handleResize)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(vpRedraw)
       chart.unsubscribeCrosshairMove(vpRedraw)
+      chart.unsubscribeCrosshairMove(onOhlcMove)
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchend', onTouchEnd)
       el.removeEventListener('touchcancel', onTouchEnd)
@@ -1063,6 +1097,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
           ref={canvasRef}
           style={{ position: 'absolute', top: 8, left: 8, pointerEvents: 'none' }}
         />
+        <div ref={ohlcRef} className="ohlc-box" style={{ display: 'none' }} />
       </div>
 
       <div className="chart-legend">
