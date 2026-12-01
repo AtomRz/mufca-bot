@@ -1967,10 +1967,55 @@ def load_htf() -> str:
         return "1d"
     return htf
 
+# Every HTF the setters accept (same list as the web/Discord validation).
+HTF_VALID = ("2h", "4h", "6h", "12h", "1d", "3d", "1w")
+_TF_UNIT_SECONDS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+def tf_seconds(tf: str) -> int:
+    """'15m' -> 900, '4h' -> 14400, '1d' -> 86400 (0 for anything unparsable)."""
+    try:
+        return int(tf[:-1]) * _TF_UNIT_SECONDS[tf[-1]]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return 0
+
+def htf_valid_for(tf: str, htf: str) -> bool:
+    """A supported HTF that is strictly longer than the trading timeframe."""
+    return htf in HTF_VALID and tf_seconds(htf) > tf_seconds(tf) > 0
+
+def load_htf_by_tf() -> dict:
+    """Per-timeframe HTF overrides ({"1h": "4h"}) from the "by_tf" key of htf_bias.json.
+    Entries that are not a supported HTF longer than their timeframe are dropped."""
+    raw = safe_json_load(HTF_FILE, {}).get("by_tf")
+    out = {}
+    if isinstance(raw, dict):
+        for tf, htf in raw.items():
+            tf_s, htf_s = str(tf).strip().lower(), str(htf).strip().lower()
+            if htf_valid_for(tf_s, htf_s):
+                out[tf_s] = htf_s
+            else:
+                logger.error(f"[CONFIG] htf_bias.json by_tf {tf!r}: {htf!r} is not a supported HTF longer than {tf!r} — ignored")
+    return out
+
 def save_htf(htf: str):
-    safe_json_save(HTF_FILE, {"htf": htf})
+    safe_json_save(HTF_FILE, {"htf": htf, "by_tf": dict(HTF_BY_TF)})
+
+def save_htf_by_tf(by_tf: dict):
+    safe_json_save(HTF_FILE, {"htf": HTF_BIAS, "by_tf": dict(by_tf)})
 
 HTF_BIAS = load_htf()
+# Timeframes that look at a different HTF than HTF_BIAS (e.g. {"1h": "4h"}): `!htfsim` showed 1h
+# trades do better against a 4h HTF than against the global 1d. Mutated in place by the setters.
+HTF_BY_TF = load_htf_by_tf()
+
+def htf_for(tf: str) -> str:
+    """The HTF the HTF filter / HTF bias of this trading timeframe looks at."""
+    return HTF_BY_TF.get(tf) or HTF_BIAS
+
+def htf_summary() -> str:
+    """'1D' or '1D (1h→4h, 2h→6h)' for logs and status lines."""
+    if not HTF_BY_TF:
+        return HTF_BIAS.upper()
+    return f"{HTF_BIAS.upper()} (" + ", ".join(f"{tf}→{h}" for tf, h in HTF_BY_TF.items()) + ")"
 
 # =====================================================================
 # 📡  TRADING MODE

@@ -106,8 +106,9 @@ export const api = {
   getConfig: () => request('/api/config'),
   setMode: (mode) =>
     request('/api/config/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
-  setHtf: (htf) =>
-    request('/api/config/htf', { method: 'POST', body: JSON.stringify({ htf }) }),
+  // tf set -> that trading timeframe gets its own HTF (htf null = back to the global one)
+  setHtf: (htf, tf = null) =>
+    request('/api/config/htf', { method: 'POST', body: JSON.stringify({ htf, tf }) }),
   setTp1SlMode: (tp1SlMode) =>
     request('/api/config/tp1-sl-mode', { method: 'POST', body: JSON.stringify({ tp1_sl_mode: tp1SlMode }) }),
   setIntrabarCheck: (enabled) =>

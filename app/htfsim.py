@@ -137,11 +137,10 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
                      progress: Optional[Callable[[int, int, str], None]] = None,
                      workers: Optional[int] = None, fee_pct: Optional[float] = None,
                      candidates: Optional[List[str]] = None) -> Dict:
-    """Dry run. Returns {"fee_pct","train_fraction","base_htf","candidates","bar_coverage","skipped",
+    """Dry run. Returns {"fee_pct","train_fraction","base_htf": {tf: current HTF},"candidates","bar_coverage","skipped",
     "results": {ticker: {tf: compare_htf(...) + {"bars", "htf_bars": {name: n}}}}, "consistent": [...]}."""
     fee = _cfg.AUTOTUNE_FEE_PCT if fee_pct is None else fee_pct
     cands = [c for c in (candidates or DEFAULT_CANDIDATES)]
-    base = _cfg.HTF_BIAS
     counters = {"done": 0, "total": 0}
     bar_coverage: List[Dict] = []
     skipped: List[Dict] = []
@@ -159,6 +158,7 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
     async with SimPool(workers) as pool:
         for t in tickers:
             for f in tfs:
+                base = _cfg.htf_for(f)  # the HTF this timeframe really uses (global or its own)
                 tf_ms = int(exchange.parse_timeframe(f) * 1000)
                 names = [base] + [c for c in cands if c != base and int(exchange.parse_timeframe(c) * 1000) > tf_ms]
                 unused = len(cands) + 1 - len(names)
@@ -215,6 +215,7 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
 
     results: Dict[str, Dict] = {}
     for t, f, df, htf_bars, futs in submitted:
+        base = _cfg.htf_for(f)
         trigger_sets: Dict[str, List[Dict]] = {}
         failed = False
         for name, fut in futs:
@@ -247,6 +248,7 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
         r["htf_bars"] = htf_bars
         results.setdefault(t, {})[f] = r
 
-    return {"fee_pct": fee, "train_fraction": _cfg.AUTOTUNE_TRAIN_FRACTION, "base_htf": base,
+    return {"fee_pct": fee, "train_fraction": _cfg.AUTOTUNE_TRAIN_FRACTION,
+            "base_htf": {f: _cfg.htf_for(f) for f in tfs},
             "candidates": cands, "bar_coverage": bar_coverage, "skipped": skipped, "results": results,
             "consistent": cross_consistency(results)}

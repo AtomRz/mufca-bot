@@ -61,7 +61,7 @@ def build_embed(ticker, tf, signal_type, price, regime, leverage, confidence,
     embed.add_field(name="📈 Pair", value=f"**{ticker}**", inline=True)
     embed.add_field(name="⏱ TF", value=tf.upper(), inline=True)
     embed.add_field(name=f"{track_emoji} Track", value=signal_type.strip(), inline=True)
-    embed.add_field(name="🧬 HTF Bias", value=f"✅ {_cfg.HTF_BIAS.upper()} FRAMA confirmed", inline=True)
+    embed.add_field(name="🧬 HTF Bias", value=f"✅ {_cfg.htf_for(tf).upper()} FRAMA confirmed", inline=True)
     embed.add_field(name="💵 Entry", value=f"${format_price(price)}", inline=True)
     embed.add_field(name="🛑 Stop Loss", value=f"${format_price(sl)}", inline=True)
     embed.add_field(name="🎯 TP1 (50%)", value=f"${format_price(tp1)} (+{tp1_pct:.2f}%)", inline=True)
@@ -97,5 +97,5 @@ def build_embed(ticker, tf, signal_type, price, regime, leverage, confidence,
                         inline=False)
     if tp_desc:
         embed.add_field(name="🧠 TP Logic", value=tp_desc, inline=False)
-    embed.set_footer(text=f"MUFCA [AtomDC] v4.0 • Gate.io {mode_label} • HTF:{_cfg.HTF_BIAS.upper()} • UT:{ha_label}")
+    embed.set_footer(text=f"MUFCA [AtomDC] v4.0 • Gate.io {mode_label} • HTF:{_cfg.htf_for(tf).upper()} • UT:{ha_label}")
     return embed
