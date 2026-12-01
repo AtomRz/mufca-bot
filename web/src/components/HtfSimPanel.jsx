@@ -32,7 +32,7 @@ function PairBlock({ ticker, tf, r }) {
               const d = v.delta
               return (
                 <tr key={v.name} style={v.is_base ? { fontWeight: 600 } : undefined}>
-                  <td style={td}>{v.name === 'off' ? t('HTF filter off') : (v.name.endsWith(' dir') ? `HTF ${v.name.slice(0, -4)} ${t('by FRAMA direction')}` : `HTF ${v.name} ${t('by line')}${v.is_base ? ` (${t('current')})` : ''}`)}</td>
+                  <td style={td}>{v.name === 'off' ? t('HTF filter off') : `HTF ${v.name}${v.is_base ? ` (${t('current')})` : ''}`}</td>
                   <td style={td}>{v.total.n}</td>
                   <td style={td}>{Math.round(v.total.win_rate * 100)}%</td>
                   <td style={td}>{signed(v.total.avg, 3)}</td>
