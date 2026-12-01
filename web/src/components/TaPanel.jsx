@@ -4,6 +4,7 @@ import { useTheme } from '../theme'
 import { api } from '../api'
 import { useI18n } from '../i18n'
 import { CHART_THEME, DEFAULT_COLORS, hexToRgba } from './ChartPanel'
+import { attachOhlcBox, useUserLines, AddLineButton, UserLineChips } from './chartExtras'
 
 // TA tab: candles (4h / 1d / 1w) + automatic trend lines + the forming pattern (backend: trendlines.py).
 // INFORMATIONAL ONLY - nothing here feeds the signal path.
@@ -63,6 +64,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   })
 
   const containerRef = useRef(null)
+  const ohlcRef = useRef(null) // hovered-candle O/H/L/C box
   const chartRef = useRef(null)
   const seriesRef = useRef({ candle: null, extras: [], priceLines: [] })
   const requestIdRef = useRef(0) // ignore stale responses when switching pairs quickly
@@ -153,6 +155,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       wickUpColor: C.candle_up,
       wickDownColor: C.candle_down,
     })
+    const detachOhlc = attachOhlcBox(chart, seriesRef.current.candle, ohlcRef)
 
     const handleResize = () => {
       if (containerRef.current) chart.applyOptions({ width: containerRef.current.clientWidth })
@@ -171,6 +174,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     el.addEventListener('touchcancel', onTouchEnd, { passive: true })
 
     return () => {
+      detachOhlc()
       window.removeEventListener('resize', handleResize)
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchend', onTouchEnd)
@@ -182,6 +186,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // the user's horizontal lines (shared with the main chart; stored per pair)
+  const ul = useUserLines({ ticker, containerRef, chartRef, seriesRef, lastEvent, defaultColor: C.user_line })
+  const lastClose = data?.symbol === ticker && data?.candles?.length ? data.candles[data.candles.length - 1].close : null
 
   // theme changed: restyle the chart chrome in place
   useEffect(() => {
@@ -468,12 +476,18 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
             {t('S/R levels')}
           </button>
         </div>
+        <div className="seg">
+          <AddLineButton ul={ul} price={lastClose} t={t} />
+        </div>
       </div>
 
-      {error && <div className="error-banner">{error}</div>}
+      <UserLineChips ul={ul} defaultColor={C.user_line} t={t} />
+
+      {(error || ul.error) && <div className="error-banner">{error || ul.error}</div>}
 
       <div className="chart-wrap panel" style={{ padding: 8 }}>
         <div ref={containerRef} style={{ width: '100%' }} />
+        <div ref={ohlcRef} className="ohlc-box" style={{ display: 'none' }} />
       </div>
 
       <div className="chart-legend">
