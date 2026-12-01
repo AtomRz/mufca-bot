@@ -255,14 +255,16 @@ def clear_htf_cache():
     """Resets the HTF bias cache — call when !htf changes."""
     _htf_cache.clear()
 
-async def get_htf_trend(exchange: ccxt.Exchange, ticker: str) -> int:
-    """Trend of the HTF (1d by default) for the top-bar badge: 1 up, -1 down, 0 unknown.
+async def get_htf_trend(exchange: ccxt.Exchange, ticker: str, tf: Optional[str] = None) -> int:
+    """Trend of the HTF for the top-bar badge: 1 up, -1 down, 0 unknown. tf = the trading timeframe
+    of the chart on screen, so a timeframe with its own HTF (1h -> 4h) shows that HTF's trend;
+    without it the global HTF_BIAS (1d by default).
 
     Direction of the Supertrend (the same one the web TA tab draws, indicators.calculate_supertrend, with the Settings parameters)
     on the last CLOSED HTF bar. Informational only: no filter or signal uses it (the HTF
     filter keeps using the FRAMA-based get_htf_bias()).
     """
-    htf = _cfg.HTF_BIAS
+    htf = _cfg.htf_for(tf) if tf else _cfg.HTF_BIAS
     cache_key = f"trend_{ticker}_{htf}"
     cached = _htf_cache.get(cache_key)
     if cached is not None:
