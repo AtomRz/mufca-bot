@@ -3122,7 +3122,12 @@ def _htfsim_lines(result: dict) -> list:
             live = "on" if r["htf_filter_on_live"] else "OFF (forced on for this comparison)"
             lines.append(f"\n**{ticker} {tf}** — current HTF **{r['base'].upper()}** · HTF filter in the live set: {live}")
             for v in r["variants"]:
-                label = "HTF filter off" if v["name"] == "off" else f"HTF {v['name']}" + (" (current)" if v["is_base"] else "")
+                if v["name"] == "off":
+                    label = "HTF filter off"
+                elif v["name"].endswith(" dir"):
+                    label = f"HTF {v['name'][:-4]} by FRAMA direction"
+                else:
+                    label = f"HTF {v['name']} by line" + (" (current)" if v["is_base"] else "")
                 tot, ea, la = v["total"], v["early"], v["late"]
                 row = (f"• {label}: n={tot['n']}, win {tot['win_rate']:.0%}, avg {tot['avg']:+.3f}%, "
                        f"net {tot['total']:+.2f}%  [early {ea['total']:+.2f}% n={ea['n']} | late {la['total']:+.2f}% n={la['n']}]")
@@ -3136,7 +3141,8 @@ def _htfsim_lines(result: dict) -> list:
     if cons:
         lines.append("\n🔗 **Helps on every pair of the same timeframe:**")
         for c in cons:
-            what = "switching the HTF filter off" if c["htf"] == "off" else f"HTF {c['htf']}"
+            what = ("switching the HTF filter off" if c["htf"] == "off" else
+                    f"HTF {c['htf'][:-4]} by FRAMA direction" if c["htf"].endswith(" dir") else f"HTF {c['htf']} by line")
             lines.append(f"✅ {c['tf']}: {what} ({', '.join(c['pairs'])})")
     else:
         lines.append("\nNo variant beats the current HTF in both windows on every pair of a timeframe.")
@@ -3156,7 +3162,8 @@ async def htfsim_cmd(ctx, *args):
     Usage: !htfsim [pair] [tf] [bars] [htf=4h,6h]
       !htfsim 1h 9900          - every pair on 1h, long history, candidate 4h
       !htfsim htf=4h,6h,12h    - several candidates at once (2h 4h 6h 12h 1d 3d 1w)
-    A candidate must be longer than the trading timeframe (4h trades are skipped for a 4h candidate).
+    Every HTF (current and candidates) is also measured 'by FRAMA direction' (channel break flag) next to the
+    live 'by line' rule (close vs FRAMA line). A candidate must be longer than the trading timeframe.
     Shares the one-at-a-time simulation slot with !autopsy / !tp1sim / !compsim / !filtersim / !indoptim.
     """
     import htfsim
@@ -3208,7 +3215,8 @@ async def htfsim_cmd(ctx, *args):
         lines = head + _htfsim_lines(result)
         if not result["results"]:
             lines.append("No pair/timeframe produced a result — see the reasons above.")
-        lines.append("\nNothing was applied. A different HTF per timeframe would need a per-timeframe setting first.")
+        lines.append("\nNothing was applied. 'by line' = close vs the FRAMA line (what the filter uses now); "
+                     "'by FRAMA direction' = the channel direction flag on the last closed HTF bar. Both are compared with the current one.")
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"htfsim command error: {e}", exc_info=True)

@@ -16,6 +16,8 @@ export default {
     'early / late': 'раннее / позднее',
     'HTF filter off': 'фильтр HTF выкл',
     'current': 'текущий',
+    'by line': 'по линии',
+    'by FRAMA direction': 'по направлению FRAMA',
     'Candidate HTFs': 'Кандидаты HTF',
     'Run comparison': 'Запустить сравнение',
     'One higher timeframe (Settings → HTF) serves every trading timeframe. This replays the pair\'s current filter set (HTF filter forced on) with other HTF candidates and with the HTF filter off, and compares the net PnL (fee per trade deducted) with the current HTF in the older 60% and the newest 40% of the history. ✅ = more money than the current HTF in BOTH windows, ❌ = less in both, 🟨 = mixed. z = the gain in units of the noise of the trades the two variants do not share. A candidate must be longer than the trading timeframe. Measurement only: nothing is applied.':
@@ -41,6 +43,8 @@ export default {
     'early / late': 'ადრე / გვიან',
     'HTF filter off': 'HTF ფილტრი გამორთ.',
     'current': 'მიმდინარე',
+    'by line': 'ხაზით',
+    'by FRAMA direction': 'FRAMA-ს მიმართულებით',
     'Candidate HTFs': 'HTF კანდიდატები',
     'Run comparison': 'შედარების გაშვება',
     '🔗 Helps on every pair of the same timeframe': '🔗 ეხმარება ერთი ტაიმფრეიმის ყველა წყვილზე',
