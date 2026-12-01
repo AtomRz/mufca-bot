@@ -1059,6 +1059,35 @@ async def run_missedsim_endpoint(body: MissedSimIn):
     )
 
 
+class HtfSimIn(BaseModel):
+    ticker: Optional[str] = None
+    tf: Optional[str] = None
+    num_bars: int = Field(6000, ge=300, le=20000)
+    htf: Optional[str] = None  # candidate HTFs, comma separated ("4h,6h"); default 4h
+
+
+@app.post("/api/htfsim")
+async def run_htfsim_endpoint(body: HtfSimIn):
+    """Which HTF should the HTF filter look at (same computation as the Discord !htfsim, both call
+    htfsim.run_htfsim()): the current HTF vs candidate HTFs vs the filter off, net PnL in the early
+    and the late window per pair/timeframe. MEASUREMENT ONLY - nothing is applied or changed.
+
+    Background job, same contract as /api/autopsy: 202 + job now, poll
+    GET /api/sim-jobs/{id} for the result. 409 if another simulation is running."""
+    import htfsim
+    try:
+        candidates = htfsim.parse_candidates(body.htf)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    exchange, scope_tickers, scope_tfs = _sim_scope(body.ticker, body.tf)
+    return _start_sim_job(
+        "htfsim",
+        {"ticker": body.ticker, "tf": body.tf, "num_bars": body.num_bars, "htf": ",".join(candidates)},
+        lambda progress: htfsim.run_htfsim(
+            exchange, scope_tickers, scope_tfs, body.num_bars, progress=progress, candidates=candidates),
+    )
+
+
 @app.get("/api/filter-overrides")
 async def get_filter_overrides():
     """Filter sets pinned per ticker/timeframe by the auto-tuner (they win over
