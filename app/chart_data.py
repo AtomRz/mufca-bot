@@ -543,7 +543,8 @@ async def get_market_pulse(exchange, ticker: str, tf: str, onchain_bias: Optiona
         "chop_trending": chop_v < chop_threshold,
         "trend": trend,
         "htf_bias": int(htf_bias),  # FRAMA-based bias the HTF filter uses
-        "htf_trend": await get_htf_trend(exchange, ticker),  # Supertrend direction on the HTF (same as the TA tab): 1 up / -1 down / 0 unknown — colours the top-bar HTF badge
+        "htf": config.htf_for(tf),  # the HTF this timeframe really looks at (own or global) — the badge's label
+        "htf_trend": await get_htf_trend(exchange, ticker, tf),  # Supertrend direction on the HTF (same as the TA tab): 1 up / -1 down / 0 unknown — colours the top-bar HTF badge
         "suggested_leverage": sugg_lev,
         "lamps": lamps,
     }

@@ -297,9 +297,9 @@ export default function App() {
           <span
             className="mode-badge"
             style={pulse && HTF_COLOR[pulse.htf_trend] ? { color: HTF_COLOR[pulse.htf_trend] } : undefined}
-            title={pulse ? t('{ticker} {tf} trend', { ticker: pulse.ticker, tf: config.htf_bias }) : undefined}
+            title={pulse ? t('{ticker} {tf} trend', { ticker: pulse.ticker, tf: pulse.htf || config.htf_bias }) : undefined}
           >
-            HTF {config.htf_bias}
+            HTF {pulse?.htf || config.htf_bias}
           </span>
         )}
         {pulse && (
