@@ -176,7 +176,7 @@ async def help_cmd(ctx):
 
         "**⚙️ Settings**",
         "`!mode spot|futures` — switch trading mode",
-        "`!htf <tf>`     — HTF Bias timeframe (e.g. `!htf 4h`)",
+        "`!htf <htf>` / `!htf <tf> <htf|default>` — HTF Bias timeframe: global (`!htf 4h`) or its own for one trading timeframe (`!htf 1h 4h`, `!htf 1h default` clears it)",
         "`!utha on|off`  — Heikin Ashi for UT Bot",
         "`!chop <tf> <val>` — CHOP threshold (e.g. `!chop 1h 55`)",
         "",
@@ -235,7 +235,7 @@ async def status_cmd(ctx):
     ha_status = "✅ ON" if _cfg.UT_HEIKIN_ASHI else "❌ OFF"
     lines = [
         f"**MUFCA v4.0 — Scanner Status**\n",
-        f"🧬 HTF Bias: **{_cfg.HTF_BIAS.upper()}**\n",
+        f"🧬 HTF Bias: **{_cfg.htf_summary()}**\n",
         f"🕯️ UT Bot Heikin Ashi: **{ha_status}**\n",
         f"📚 Adaptive TP: last **{_cfg.SIGNAL_HISTORY_LIMIT}** signals | **{(_cfg.SAFE_TP_PERCENTILE if _cfg.USE_SAFE_TP else _cfg.TP_PERCENTILE)*100:.0f}th** percentile ({'SAFE 🛡️' if _cfg.USE_SAFE_TP else 'AGGRESSIVE ⚡'})\n",
     ]
@@ -1093,15 +1093,52 @@ async def utha_cmd(ctx, arg: str = ""):
     await ctx.send(f"🕯️ Heikin Ashi for UT Bot **{status}**.")
 
 @core.bot.command(name="htf")
-async def htf_cmd(ctx, new_htf: str = ""):
-    if not new_htf:
-        await ctx.send(f"🧬 Current HTF Bias: **{_cfg.HTF_BIAS.upper()}**\n"
-                       f"Available: {', '.join(f'`{h}`' for h in ('1d', '4h', '2h', '6h', '12h', '1w', '3d'))}\n"
-                       f"To change: `!htf 4h`")
+async def htf_cmd(ctx, first: str = "", second: str = ""):
+    """
+    HTF bias. `!htf` shows it, `!htf 4h` sets the global HTF, `!htf 1h 4h` gives the 1h timeframe
+    its own HTF (`!htf 1h default` removes it). A per-timeframe HTF must be longer than the timeframe
+    (!htfsim measures which one pays off). Not while a trade is open on the affected timeframe(s).
+    """
+    valid_htfs = _cfg.HTF_VALID
+    if not first:
+        per_tf = ", ".join(f"{tf}→{h}" for tf, h in _cfg.HTF_BY_TF.items()) or "none"
+        await ctx.send(f"🧬 Global HTF Bias: **{_cfg.HTF_BIAS.upper()}**\n"
+                       f"Own HTF per timeframe: {per_tf}\n"
+                       f"Available: {', '.join(f'`{h}`' for h in valid_htfs)}\n"
+                       f"To change: `!htf 4h` (global) or `!htf 1h 4h` (one timeframe; `!htf 1h default` clears it)")
         return
 
-    new_htf = new_htf.lower()
-    valid_htfs = ("1d", "4h", "2h", "6h", "12h", "1w", "3d")
+    first = first.lower()
+
+    if second:  # per-timeframe form: !htf <tf> <htf|default>
+        tf, new_htf = first, second.lower()
+        if tf not in TIMEFRAMES:
+            await ctx.send(f"❌ `{first}` is not a tracked timeframe ({', '.join(TIMEFRAMES)}).")
+            return
+        clearing = new_htf in ("default", "global", "off", "none")
+        if not clearing and not _cfg.htf_valid_for(tf, new_htf):
+            await ctx.send(f"❌ HTF for {tf} must be one of {', '.join(valid_htfs)} and longer than {tf}.")
+            return
+        old = _cfg.htf_for(tf)
+        target = _cfg.HTF_BIAS if clearing else new_htf
+        if target == old and (clearing == (tf not in _cfg.HTF_BY_TF)):
+            await ctx.send(f"⚠️ {tf} already uses HTF **{old.upper()}**.")
+            return
+        if core.any_active_trades(tf):
+            await ctx.send(f"❌ Cannot change the HTF of {tf} while a trade is open on it. Wait for it to close first.")
+            return
+        if clearing:
+            _cfg.HTF_BY_TF.pop(tf, None)
+        else:
+            _cfg.HTF_BY_TF[tf] = new_htf
+        _cfg.save_htf_by_tf(_cfg.HTF_BY_TF)
+        clear_htf_cache()
+        await core.reset_states_after_regime_change([tf])
+        await ctx.send(f"🧬 HTF of **{tf}**: **{old.upper()}** → **{_cfg.htf_for(tf).upper()}**"
+                       f"{' (global)' if clearing else ''}\n⚠️ Position states of {tf} have been reset.")
+        return
+
+    new_htf = first
     if new_htf not in valid_htfs:
         await ctx.send(f"❌ Valid HTF values: {', '.join(valid_htfs)}")
         return
@@ -3156,7 +3193,7 @@ async def htfsim_cmd(ctx, *args):
             ctx, "htfsim", {"ticker": ticker or None, "tf": tf or None, "num_bars": num_bars, "htf": ",".join(candidates)},
             lambda progress: htfsim.run_htfsim(exchange, scope_tickers, scope_tfs, num_bars, progress=progress,
                                                candidates=candidates),
-            intro=(f"⏳ HTF check: current HTF {_cfg.HTF_BIAS.upper()} vs {', '.join(candidates)} and filter off — "
+            intro=(f"⏳ HTF check: current HTF {_cfg.htf_summary()} vs {', '.join(candidates)} and filter off — "
                    f"{len(scope_tickers)} pair(s) × {len(scope_tfs)} tf(s), {num_bars} bars (measurement only, nothing is changed)."),
         )
         if result is None:

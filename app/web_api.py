@@ -67,7 +67,7 @@ app = FastAPI(
 # web_api at the very bottom, once bot/state/config are already set up.
 import bot as core
 import config as _cfg
-from config import TIMEFRAMES, CHOP_THRESHOLD, save_mode, save_htf, save_tp_config, save_filter_toggles, save_tp1_sl_mode, save_discord_notifications_enabled, save_shock_guard_block_entries, save_system_alerts_enabled, save_hurst_window, save_hurst_config
+from config import TIMEFRAMES, CHOP_THRESHOLD, save_mode, save_htf, save_htf_by_tf, save_tp_config, save_filter_toggles, save_tp1_sl_mode, save_discord_notifications_enabled, save_shock_guard_block_entries, save_system_alerts_enabled, save_hurst_window, save_hurst_config
 from signals import make_state, clear_htf_cache
 from chart_data import get_chart_data, get_market_pulse
 import trendlines
@@ -1904,6 +1904,7 @@ async def get_config():
     return {
         "mode": _cfg.MARKET_MODE,
         "htf_bias": _cfg.HTF_BIAS,
+        "htf_by_tf": dict(_cfg.HTF_BY_TF),
         "ut_heikin_ashi": _cfg.UT_HEIKIN_ASHI,
         "tp1_sl_mode": _cfg.TP1_SL_MODE,
         "intrabar_check_enabled": _cfg.INTRABAR_CHECK_ENABLED,
@@ -2046,17 +2047,41 @@ async def set_mode(body: ModeIn):
 
 
 class HtfIn(BaseModel):
-    htf: str
+    htf: Optional[str] = None  # a supported HTF; with `tf`, null / "default" removes that timeframe's own HTF
+    tf: Optional[str] = None   # set -> this trading timeframe gets its own HTF; unset -> the global HTF
 
 
 @app.post("/api/config/htf")
 async def set_htf(body: HtfIn):
-    valid_htfs = ("1d", "4h", "2h", "6h", "12h", "1w", "3d")
-    new_htf = body.htf.lower()
+    valid_htfs = _cfg.HTF_VALID
+    new_htf = (body.htf or "").lower()
+
+    if body.tf:  # per-timeframe HTF: only this timeframe's states / trades are involved
+        tf = body.tf.lower()
+        if tf not in TIMEFRAMES:
+            raise HTTPException(400, f"tf must be one of {tuple(TIMEFRAMES)}")
+        clearing = new_htf in ("", "default", "global")
+        if not clearing and not _cfg.htf_valid_for(tf, new_htf):
+            raise HTTPException(400, f"htf for {tf} must be one of {valid_htfs} and longer than {tf}")
+        had_own = tf in _cfg.HTF_BY_TF
+        if (clearing and not had_own) or (not clearing and _cfg.HTF_BY_TF.get(tf) == new_htf):
+            return {"htf_bias": _cfg.HTF_BIAS, "htf_by_tf": dict(_cfg.HTF_BY_TF), "changed": False}
+        if core.any_active_trades(tf):
+            raise HTTPException(409, f"Cannot change the HTF of {tf} while a trade is open on it. Wait for it to close first.")
+        if clearing:
+            _cfg.HTF_BY_TF.pop(tf, None)
+        else:
+            _cfg.HTF_BY_TF[tf] = new_htf
+        save_htf_by_tf(_cfg.HTF_BY_TF)
+        clear_htf_cache()
+        await core.reset_states_after_regime_change([tf])
+        await broadcast_event({"type": "config_changed", "key": "htf", "value": _cfg.HTF_BIAS})
+        return {"htf_bias": _cfg.HTF_BIAS, "htf_by_tf": dict(_cfg.HTF_BY_TF), "changed": True}
+
     if new_htf not in valid_htfs:
         raise HTTPException(400, f"htf must be one of {valid_htfs}")
     if new_htf == _cfg.HTF_BIAS:
-        return {"htf_bias": _cfg.HTF_BIAS, "changed": False}
+        return {"htf_bias": _cfg.HTF_BIAS, "htf_by_tf": dict(_cfg.HTF_BY_TF), "changed": False}
     if _any_active_trades():
         raise HTTPException(409, "Cannot change HTF timeframe while a trade is open on any pair/timeframe/track. Wait for it to close first.")
 
@@ -2065,7 +2090,7 @@ async def set_htf(body: HtfIn):
     clear_htf_cache()
     await _reset_states_after_regime_change()
     await broadcast_event({"type": "config_changed", "key": "htf", "value": _cfg.HTF_BIAS})
-    return {"htf_bias": _cfg.HTF_BIAS, "changed": True}
+    return {"htf_bias": _cfg.HTF_BIAS, "htf_by_tf": dict(_cfg.HTF_BY_TF), "changed": True}
 
 
 class Tp1SlModeIn(BaseModel):

@@ -1,4 +1,4 @@
-# MUFCA Bot [AtomDC] v5.10.0
+# MUFCA Bot [AtomDC] v5.11.0
 
 A Discord trading signal bot for Gate.io (Spot & Futures). Scans BTC/USDT and ETH/USDT (and any custom pairs) across 1h and 4h timeframes, fires signals with adaptive TP/SL, and tracks trade outcomes.
 
@@ -304,7 +304,7 @@ volumes:
 | Command | Description |
 |---|---|
 | `!mode spot` \| `!mode futures` | Switch Gate.io market type |
-| `!htf 1d` | Change HTF bias timeframe (`1h`, `4h`, `1d`, `1w`, etc.) |
+| `!htf 1d` | Change the global HTF bias timeframe (`2h`, `4h`, `6h`, `12h`, `1d`, `3d`, `1w`). `!htf 1h 4h` gives one trading timeframe its own HTF, `!htf 1h default` removes it |
 | `!utha on` \| `!utha off` | Enable/disable Heikin Ashi for UT Bot |
 | `!chop` | Show CHOP thresholds per timeframe |
 | `!chop 1h 55` | Set CHOP threshold for 1h (default: 55) |

@@ -100,6 +100,47 @@ function PushPanel({ busy, run }) {
 // = no override (the global select applies); any other choice is an explicit
 // mode for that pair and timeframe and wins over the global one — including
 // "On", which re-enables an entry the global switch turned off.
+// seconds of '15m' / '4h' / '1d' / '1w' (0 if unknown): an HTF must be longer than its timeframe
+const tfSeconds = (tf) => {
+  const n = parseInt(tf, 10)
+  const unit = { m: 60, h: 3600, d: 86400, w: 604800 }[String(tf).slice(-1)]
+  return n && unit ? n * unit : 0
+}
+
+// Each trading timeframe may look at its own HTF instead of the global one (`!htfsim` measures which pays off)
+function HtfPerTimeframe({ config, busy, run }) {
+  const { t } = useI18n()
+  const tfs = config.timeframes || []
+  const own = config.htf_by_tf || {}
+  if (tfs.length === 0) return null
+  const count = Object.keys(own).length
+  return (
+    <details style={{ margin: '0 0 12px' }} open={count > 0}>
+      <summary style={{ cursor: 'pointer', fontSize: 13 }}>
+        {count > 0 ? t('HTF per timeframe ({count} own)', { count }) : t('HTF per timeframe')}
+      </summary>
+      <p style={{ fontSize: 11, color: 'var(--text-dim)', margin: '6px 0' }}>
+        {t('A timeframe set to "Same as global" uses the HTF above. An HTF set here applies to that timeframe only and must be longer than it. Changing it is refused while a trade is open on that timeframe.')}
+      </p>
+      {tfs.map((tf) => (
+        <div className="field" key={tf}>
+          <label>{t('HTF for {tf}', { tf })}</label>
+          <select
+            value={own[tf] || ''}
+            disabled={busy === `htf_${tf}`}
+            onChange={(e) => run(`htf_${tf}`, () => api.setHtf(e.target.value || null, tf))}
+          >
+            <option value="">{t('Same as global ({htf})', { htf: config.htf_bias })}</option>
+            {HTF_OPTIONS.filter((h) => tfSeconds(h) > tfSeconds(tf)).map((h) => (
+              <option key={h} value={h}>{h}</option>
+            ))}
+          </select>
+        </div>
+      ))}
+    </details>
+  )
+}
+
 function EntryOverrides({ config, busy, run }) {
   const { t } = useI18n()
   const pairs = config.pairs || []
@@ -331,6 +372,7 @@ export default function SettingsPanel({ config, onChanged }) {
                 ))}
               </select>
             </div>
+            <HtfPerTimeframe config={config} busy={busy} run={run} />
             <div className="field">
               <label title={t('Where to move SL after closing 50% at TP1')}>{t('SL after TP1')}</label>
               <select

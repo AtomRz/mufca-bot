@@ -6,7 +6,7 @@ import discord
 from discord.ext import tasks, commands
 from datetime import datetime, timezone
 import logging
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 
 import ccxt
 
@@ -123,28 +123,29 @@ def _ensure_locks():
 _ensure_locks()
 
 
-def any_active_trades() -> bool:
+def any_active_trades(tf: Optional[str] = None) -> bool:
     """True if any ticker/tf/track currently has an open position. Shared by the
     web API and the Discord !mode/!htf commands —
     resetting state while one exists makes the bot silently forget the trade
     (no more TP1/SL tracking, never reported as closed)."""
     for ticker in list(TICKERS):
-        for tf in TIMEFRAMES:
-            st = state.get(ticker, {}).get(tf, {})
+        for tf_ in ([tf] if tf else TIMEFRAMES):
+            st = state.get(ticker, {}).get(tf_, {})
             for track in _cfg.TRACKS:
                 if st.get(f"{track}_active_trade"):
                     return True
     return False
 
 
-async def reset_states_after_regime_change():
+async def reset_states_after_regime_change(tfs: Optional[List[str]] = None):
     """Fresh state for every tracked ticker/tf after a mode/HTF/indicator
     change, seeded with the last closed bar so the scanner doesn't treat an old
     bar as new. Tolerates pairs added/removed while the OHLCV fetches are in
-    flight (iterates a copy, re-checks after every await)."""
+    flight (iterates a copy, re-checks after every await).
+    tfs limits the reset to those timeframes (a per-timeframe HTF change); default = all."""
     exchange = _exchange_ref
     for ticker in list(TICKERS):
-        for tf in TIMEFRAMES:
+        for tf in (tfs if tfs is not None else TIMEFRAMES):
             new_st = make_state()
             try:
                 if exchange:
@@ -646,7 +647,7 @@ async def _run_ai_verdict(exchange, message, embed, ticker, tf, sig_type, price,
             "tp2_distance_pct": round(abs(tp - price) / price * 100, 2),
             "risk_reward_to_tp2": round(abs(tp - price) / max(risk, 1e-8), 2),
             "leverage": leverage, "regime": regime,
-            "higher_timeframe_trend_filter": f"{_cfg.HTF_BIAS} FRAMA agrees with the trade direction",
+            "higher_timeframe_trend_filter": f"{_cfg.htf_for(tf)} FRAMA agrees with the trade direction",
             "funding_rate": deriv.get("funding_rate"),
             "open_interest_change_pct": deriv.get("oi_delta_pct"),
             "open_interest_direction": deriv.get("oi_direction"),
@@ -1387,7 +1388,7 @@ async def on_ready():
         logger.info("🔄 Reconnect detected — skipping startup sequence.")
         return
 
-    logger.info(f"✅ {bot.user.name} started! Mode: {MARKET_MODE.upper()} | HTF: {_cfg.HTF_BIAS.upper()} | Pairs: {' | '.join(TICKERS)}")
+    logger.info(f"✅ {bot.user.name} started! Mode: {MARKET_MODE.upper()} | HTF: {_cfg.htf_summary()} | Pairs: {' | '.join(TICKERS)}")
     await ensure_engine_started()
     # 🆕 FIX: used to be set BEFORE ensure_engine_started(). If creating the
     # exchange client failed there (it returns without raising and leaves

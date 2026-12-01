@@ -292,18 +292,22 @@ async def get_htf_bias(exchange: ccxt.Exchange, ticker: str, timeframe: str) -> 
 
     🆕 FIX (Kimi review #9): the cache key used to be f"{ticker}_{timeframe}",
     where timeframe is the trading TF (1h/4h/...), even though HTF bias only
-    depends on ticker and _cfg.HTF_BIAS (usually 1d) — the timeframe
+    depends on ticker and the HTF — the timeframe
     parameter never actually factored into the calculation. With multiple
     trading TFs on the same ticker (the normal TICKERS × TIMEFRAMES
     configuration), this produced N identical cache entries and N redundant
     fetches of the same HTF timeframe instead of one.
+
+    The HTF is per trading timeframe now (_cfg.htf_for(): the global HTF_BIAS unless that
+    timeframe has its own, e.g. 1h -> 4h). The cache key still carries the HTF itself, so trading
+    timeframes that share an HTF still share one entry.
     """
-    cache_key = f"{ticker}_{_cfg.HTF_BIAS}"
+    htf = _cfg.htf_for(timeframe)
+    cache_key = f"{ticker}_{htf}"
     cached = _htf_cache.get(cache_key)
     if cached is not None:
         return cached
 
-    htf = _cfg.HTF_BIAS
     try:
         bars = await safe_fetch_ohlcv(exchange, ticker, htf, limit=150)
         if not bars:
@@ -2085,7 +2089,7 @@ def backtest_history(
         # consistency regardless of whether the toggle happens to be on right now.
         hurst = calculate_hurst(df, window=_cfg.HURST_WINDOW.get(tf, 100))
 
-        htf = _cfg.HTF_BIAS
+        htf = _cfg.htf_for(tf)  # per trading timeframe, exactly like live get_htf_bias()
         htf_bias_arr = np.zeros(len(df))
 
         try:
@@ -2746,7 +2750,7 @@ def _prefetch_backtest_inputs(exchange: ccxt.Exchange, ticker: str, tf: str, num
                 logger.warning(f"[BACKTEST] {ticker} {tf}: relative-strength benchmark fetch failed: {e}")
 
     try:
-        htf_bars = _fetch_htf_bars(exchange, ticker, tf, _cfg.HTF_BIAS, num_bars)
+        htf_bars = _fetch_htf_bars(exchange, ticker, tf, _cfg.htf_for(tf), num_bars)
         if htf_bars and len(htf_bars) >= 100:
             out["htf_df"] = parse_ohlcv(htf_bars)
     except Exception as e:
