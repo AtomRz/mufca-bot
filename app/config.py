@@ -896,8 +896,7 @@ NWE_WINDOW = _nwe_config["window"]
 NWE_STYLE = _nwe_config["style"]
 NWE_SHOW_MID = _nwe_config["show_mid"]
 
-# 🆕 Supertrend on the web TA tab (indicators.calculate_supertrend()): ATR period and multiplier. Its
-# daily direction also colours the top-bar HTF badge (signals.get_htf_trend). The two line colours live
+# 🆕 Supertrend on the web TA tab (indicators.calculate_supertrend()): ATR period and multiplier. The two line colours live
 # with the other chart colours (supertrend_up / supertrend_down in chart_colors.json). VISUAL ONLY -
 # no filter or signal reads it. Editable at runtime via /api/config/supertrend (no restart, no state reset).
 SUPERTREND_FILE = os.path.join(DATA_DIR, "supertrend.json")
