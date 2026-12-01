@@ -29,10 +29,9 @@ const TABS = [
   { id: 'backup', label: 'Backup' },
 ]
 
-const TREND_COLOR = { bullish: 'var(--long)', bearish: 'var(--short)', neutral: 'var(--text-dim)' }
 // HTF bias from /api/pulse (what the HTF filter uses: last closed HTF bar above / below its FRAMA line): 1 up, -1 down, 0 unknown
 const HTF_COLOR = { 1: 'var(--long)', '-1': 'var(--short)', 0: 'var(--text-dim)' }
-const TREND_LABEL = { bullish: 'Bullish', bearish: 'Bearish', neutral: 'Neutral' }
+const HTF_LABEL = { 1: 'Bullish', '-1': 'Bearish', 0: 'Neutral' }
 
 export default function App() {
   const { t } = useI18n()
@@ -299,12 +298,7 @@ export default function App() {
             style={pulse && HTF_COLOR[pulse.htf_bias] ? { color: HTF_COLOR[pulse.htf_bias] } : undefined}
             title={pulse ? t('HTF filter ({ticker} {tf}): green = last closed bar above its FRAMA line (longs pass), red = below (shorts pass)', { ticker: pulse.ticker, tf: pulse.htf || config.htf_bias }) : undefined}
           >
-            HTF {pulse?.htf || config.htf_bias}
-          </span>
-        )}
-        {pulse && (
-          <span className="mode-badge" style={{ color: TREND_COLOR[pulse.trend] }} title={t('{ticker} {tf} trend', { ticker: pulse.ticker, tf: pulse.tf })}>
-            {t(TREND_LABEL[pulse.trend])}
+            HTF {pulse?.htf || config.htf_bias}{pulse ? ` · ${t(HTF_LABEL[pulse.htf_bias] || 'Neutral')}` : ''}
           </span>
         )}
         {pulse && (
