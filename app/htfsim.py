@@ -164,7 +164,7 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
                 tf_ms = int(exchange.parse_timeframe(f) * 1000)
                 names = [base] + [c for c in cands if c != base and int(exchange.parse_timeframe(c) * 1000) > tf_ms]
                 unused = len(cands) + 1 - len(names)
-                if len(names) < 2:
+                if len(names) < 2 and not direction:  # with direction on, the base's own 'dir' variant is a comparison
                     skipped.append({"ticker": t, "tf": f,
                                     "reason": f"no candidate HTF above {f} to compare with {base}"})
                     counters["total"] -= (len(cands) + 1) * mult
