@@ -6,6 +6,7 @@ import IndicatorOptimizerPanel from './IndicatorOptimizerPanel'
 import AutopsyPanel from './AutopsyPanel'
 import MissedSimPanel from './MissedSimPanel'
 import WalkForwardPanel from './WalkForwardPanel'
+import HtfSimPanel from './HtfSimPanel'
 
 // Lab: everything that RUNS a simulation over the history (optimizers, testers, autopsies).
 // They used to sit in Settings between the plain switches; the switches stay there.
@@ -25,6 +26,7 @@ export default function LabPanel({ config, onChanged }) {
       <VolumeGatePanel config={config} onChanged={onChanged} />
       <IndicatorOptimizerPanel config={config} />
       <WalkForwardPanel config={config} />
+      <HtfSimPanel config={config} />
     </div>
   )
 }

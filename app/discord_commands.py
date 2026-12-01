@@ -158,6 +158,7 @@ async def help_cmd(ctx):
         "`!indoptim [pair] [tf] [bars] [trials=N]` — indicator optimizer: would other FRAMA/MFI/Andean/UT settings have traded better for this pair/timeframe? Preview only, with train/test + stability checks",
         "`!autopsy [pair] [tf] [bars] [swing=N]` — what the indicators showed at LOSING signals and at MISSED reversals (swings ≥ N×ATR, default 3): which states lose more, which turns got no signal and why. Measurement only, nothing is changed",
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
+        "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
         "`!pinfilter <pair> <tf> chop=off slope=off` — set filters by hand for one pair/timeframe (`default` removes the pin)",
         "`!filterstats [pair] [tf]` / `!filterstats reset` — live funnel: how many raw signals each filter rejected (counters only)",
@@ -3070,6 +3071,110 @@ async def missedsim_cmd(ctx, *args):
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"missedsim command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Error: {e}")
+
+
+_HTF_VERDICT = {"helps": "✅ helps", "hurts": "❌ hurts", "mixed": "🟨 mixed"}
+
+
+def _htfsim_lines(result: dict) -> list:
+    """Discord text of htfsim.run_htfsim(): per pair/timeframe one line per HTF variant."""
+    lines = []
+    for ticker, per_tf in result["results"].items():
+        for tf, r in per_tf.items():
+            live = "on" if r["htf_filter_on_live"] else "OFF (forced on for this comparison)"
+            lines.append(f"\n**{ticker} {tf}** — current HTF **{r['base'].upper()}** · HTF filter in the live set: {live}")
+            for v in r["variants"]:
+                label = "HTF filter off" if v["name"] == "off" else f"HTF {v['name']}" + (" (current)" if v["is_base"] else "")
+                tot, ea, la = v["total"], v["early"], v["late"]
+                row = (f"• {label}: n={tot['n']}, win {tot['win_rate']:.0%}, avg {tot['avg']:+.3f}%, "
+                       f"net {tot['total']:+.2f}%  [early {ea['total']:+.2f}% n={ea['n']} | late {la['total']:+.2f}% n={la['n']}]")
+                d = v.get("delta")
+                if d:
+                    z = f", z={d['z']:+.1f}" if d["z"] is not None else ""
+                    row += (f"\n   vs current: {d['gain']:+.2f}%{z} · early {d['early']:+.2f}% / late {d['late']:+.2f}% "
+                            f"· {d['extra_trades']:+d} trades → {_HTF_VERDICT[d['verdict']]}")
+                lines.append(row)
+    cons = result.get("consistent") or []
+    if cons:
+        lines.append("\n🔗 **Helps on every pair of the same timeframe:**")
+        for c in cons:
+            what = "switching the HTF filter off" if c["htf"] == "off" else f"HTF {c['htf']}"
+            lines.append(f"✅ {c['tf']}: {what} ({', '.join(c['pairs'])})")
+    else:
+        lines.append("\nNo variant beats the current HTF in both windows on every pair of a timeframe.")
+    return lines
+
+
+@core.bot.command(name="htfsim", aliases=["htfcheck"])
+async def htfsim_cmd(ctx, *args):
+    """
+    Which higher timeframe should the HTF filter look at? MEASUREMENT ONLY - nothing is applied.
+    One HTF (!htf, default 1d) serves every trading timeframe today. This replays each pair/timeframe's
+    CURRENT filter set (HTF filter forced on) with other HTF candidates and with the HTF filter off,
+    and compares the net PnL (fee per trade deducted) with the current HTF in the older 60% and the
+    newest 40% of the history. A candidate is ✅ only if it earns more in BOTH windows; the last
+    lines list what helps on every pair of the same timeframe.
+
+    Usage: !htfsim [pair] [tf] [bars] [htf=4h,6h]
+      !htfsim 1h 9900          - every pair on 1h, long history, candidate 4h
+      !htfsim htf=4h,6h,12h    - several candidates at once (2h 4h 6h 12h 1d 3d 1w)
+    A candidate must be longer than the trading timeframe (4h trades are skipped for a 4h candidate).
+    Shares the one-at-a-time simulation slot with !autopsy / !tp1sim / !compsim / !filtersim / !indoptim.
+    """
+    import htfsim
+    ticker = tf = ""
+    num_bars = 6000
+    raw_htf = None
+    for a in args:
+        if a.lower().startswith("htf="):
+            raw_htf = a.split("=", 1)[1]
+        elif a.upper() in TICKERS:
+            ticker = a.upper()
+        elif a.lower() in TIMEFRAMES:
+            tf = a.lower()
+        elif a.isdigit():
+            num_bars = _clamp_bars(int(a))
+        else:
+            await ctx.send(f"❌ Don't know `{a}` — expected a tracked pair, timeframe, bar count or `htf=4h,6h`.")
+            return
+    try:
+        candidates = htfsim.parse_candidates(raw_htf)
+    except ValueError as e:
+        await ctx.send(f"❌ {e}")
+        return
+
+    exchange = core._exchange_ref
+    if exchange is None:
+        await ctx.send("❌ Not connected to the exchange yet.")
+        return
+    scope_tickers = [ticker] if ticker else list(TICKERS)
+    scope_tfs = [tf] if tf else list(TIMEFRAMES)
+
+    try:
+        result = await _run_sim_job(
+            ctx, "htfsim", {"ticker": ticker or None, "tf": tf or None, "num_bars": num_bars, "htf": ",".join(candidates)},
+            lambda progress: htfsim.run_htfsim(exchange, scope_tickers, scope_tfs, num_bars, progress=progress,
+                                               candidates=candidates),
+            intro=(f"⏳ HTF check: current HTF {_cfg.HTF_BIAS.upper()} vs {', '.join(candidates)} and filter off — "
+                   f"{len(scope_tickers)} pair(s) × {len(scope_tfs)} tf(s), {num_bars} bars (measurement only, nothing is changed)."),
+        )
+        if result is None:
+            return
+        head = [f"**🧬 HTF timeframe** — net of {result['fee_pct']}% fee per trade, early window = oldest "
+                f"{result['train_fraction']:.0%} of the bars, late = the rest"]
+        for c in result["bar_coverage"]:
+            if c["got"] < c["requested"]:
+                head.append(f"⚠️ {c['ticker']} {c['tf']}: requested {c['requested']} bars, got {c['got']}")
+        for sk in result.get("skipped", []):
+            head.append(f"❌ {sk['ticker']} {sk['tf']}: skipped — {sk['reason']}")
+        lines = head + _htfsim_lines(result)
+        if not result["results"]:
+            lines.append("No pair/timeframe produced a result — see the reasons above.")
+        lines.append("\nNothing was applied. A different HTF per timeframe would need a per-timeframe setting first.")
+        await _send_chunked(ctx, "\n".join(lines))
+    except Exception as e:
+        logger.error(f"htfsim command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
 
 
