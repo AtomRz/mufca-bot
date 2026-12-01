@@ -1835,6 +1835,7 @@ def backtest_history(
     compute_confidence: bool = False,
     benchmark_df: Optional[pd.DataFrame] = None,
     htf_df: Optional[pd.DataFrame] = None,
+    htf_mode: Optional[str] = None,
     filter_overrides: Optional[Dict[str, bool]] = None,
     collect_stats: bool = False,
     trigger_table: bool = False,
@@ -2102,6 +2103,9 @@ def backtest_history(
                             # This creates a false bearish bias and distorts backtest stats.
                             if np.isnan(htf_frama_val):
                                 htf_bias_arr[i] = 0
+                            elif htf_mode == "direction":
+                                # measurement variant (!htfsim): FRAMA channel direction, not close vs line
+                                htf_bias_arr[i] = int(fdir_htf.iloc[htf_idx])
                             else:
                                 htf_bias_arr[i] = 1 if htf_close > htf_frama_val else -1
         except Exception as e:

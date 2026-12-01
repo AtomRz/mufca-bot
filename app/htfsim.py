@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 FILTER_KEYS = _sig.FILTER_KEYS
 DEFAULT_CANDIDATES = ("4h",)
 ALLOWED_HTF = ("2h", "4h", "6h", "12h", "1d", "3d", "1w")  # same list config.load_htf() accepts
+DIR_SUFFIX = " dir"  # variant name suffix: HTF by FRAMA channel direction instead of close vs line
 OFF = "off"  # name of the "HTF filter switched off" variant
 
 
@@ -136,12 +137,13 @@ def cross_consistency(results: Dict[str, Dict[str, Dict]]) -> List[Dict]:
 async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str], num_bars: int = 6000,
                      progress: Optional[Callable[[int, int, str], None]] = None,
                      workers: Optional[int] = None, fee_pct: Optional[float] = None,
-                     candidates: Optional[List[str]] = None) -> Dict:
+                     candidates: Optional[List[str]] = None, direction: bool = True) -> Dict:
     """Dry run. Returns {"fee_pct","train_fraction","base_htf": {tf: current HTF},"candidates","bar_coverage","skipped",
     "results": {ticker: {tf: compare_htf(...) + {"bars", "htf_bars": {name: n}}}}, "consistent": [...]}."""
     fee = _cfg.AUTOTUNE_FEE_PCT if fee_pct is None else fee_pct
     cands = [c for c in (candidates or DEFAULT_CANDIDATES)]
     counters = {"done": 0, "total": 0}
+    mult = 2 if direction else 1  # each HTF is run by line (live) and, optionally, by FRAMA direction
     bar_coverage: List[Dict] = []
     skipped: List[Dict] = []
     submitted: List[tuple] = []  # (ticker, tf, df, {name: bars}, [(name, future)])
@@ -153,7 +155,7 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
             _sig._report_progress(progress, counters["done"], counters["total"], f"finished {label}")
         return cb
 
-    counters["total"] = len(tickers) * len(tfs) * (1 + len(cands))
+    counters["total"] = len(tickers) * len(tfs) * (1 + len(cands)) * mult
     _sig._report_progress(progress, 0, counters["total"], "starting")
     async with SimPool(workers) as pool:
         for t in tickers:
@@ -165,22 +167,22 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
                 if len(names) < 2:
                     skipped.append({"ticker": t, "tf": f,
                                     "reason": f"no candidate HTF above {f} to compare with {base}"})
-                    counters["total"] -= len(cands) + 1
+                    counters["total"] -= (len(cands) + 1) * mult
                     continue
-                counters["total"] -= unused
+                counters["total"] -= (unused) * mult
                 _sig._report_progress(progress, counters["done"], counters["total"], f"fetching {t} {f}")
                 try:
                     inputs = await asyncio.to_thread(_sig._prefetch_backtest_inputs, exchange, t, f, num_bars, False)
                 except Exception as e:
                     logger.error(f"run_htfsim: fetch error for {t} {f}: {e}")
                     skipped.append({"ticker": t, "tf": f, "reason": f"data fetch failed: {e}"})
-                    counters["total"] -= len(names)
+                    counters["total"] -= (len(names)) * mult
                     continue
                 bar_coverage.append({"ticker": t, "tf": f, "requested": num_bars, "got": inputs["bars_fetched"]})
                 if inputs["df"] is None:
                     skipped.append({"ticker": t, "tf": f,
                                     "reason": f"not enough history (got {inputs['bars_fetched']} bars)"})
-                    counters["total"] -= len(names)
+                    counters["total"] -= (len(names)) * mult
                     continue
                 frames: Dict[str, object] = {base: inputs["htf_df"]}
                 for name in names[1:]:
@@ -192,22 +194,23 @@ async def run_htfsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[str]
                         frames[name] = None
                 if frames[base] is None:
                     skipped.append({"ticker": t, "tf": f, "reason": f"no {base} bars for the current HTF"})
-                    counters["total"] -= len(names)
+                    counters["total"] -= (len(names)) * mult
                     continue
                 futs: List[tuple] = []
                 for name in names:
                     if frames.get(name) is None:
                         skipped.append({"ticker": t, "tf": f, "reason": f"{name} candidate skipped: not enough {name} bars"})
-                        counters["total"] -= 1
+                        counters["total"] -= mult
                         continue
-                    fut = pool.submit({
-                        "ticker": t, "tf": f, "num_bars": num_bars, "tracks": _cfg.TRACKS,
-                        "tp1_sl_fraction": None, "dry_run": True, "df": inputs["df"],
-                        "compute_confidence": False, "benchmark_df": None, "htf_df": frames[name],
-                        "filter_overrides": off, "collect_stats": True, "trigger_table": True,
-                    })
-                    fut.add_done_callback(_on_done(f"{t} {f} HTF {name}"))
-                    futs.append((name, fut))
+                    for label, mode in ((name, None),) + (((f"{name}{DIR_SUFFIX}", "direction"),) if direction else ()):
+                        fut = pool.submit({
+                            "ticker": t, "tf": f, "num_bars": num_bars, "tracks": _cfg.TRACKS,
+                            "tp1_sl_fraction": None, "dry_run": True, "df": inputs["df"],
+                            "compute_confidence": False, "benchmark_df": None, "htf_df": frames[name],
+                            "htf_mode": mode, "filter_overrides": off, "collect_stats": True, "trigger_table": True,
+                        })
+                        fut.add_done_callback(_on_done(f"{t} {f} HTF {label}"))
+                        futs.append((label, fut))
                 submitted.append((t, f, inputs["df"], {n: len(frames[n]) for n in frames if frames[n] is not None}, futs))
 
         flat = [fut for item in submitted for _n, fut in item[4]]
