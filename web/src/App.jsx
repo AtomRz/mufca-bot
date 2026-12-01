@@ -30,7 +30,7 @@ const TABS = [
 ]
 
 const TREND_COLOR = { bullish: 'var(--long)', bearish: 'var(--short)', neutral: 'var(--text-dim)' }
-// HTF trend from /api/pulse (Supertrend on the HTF, same as the TA tab): 1 up, -1 down, 0 unknown
+// HTF bias from /api/pulse (what the HTF filter uses: last closed HTF bar above / below its FRAMA line): 1 up, -1 down, 0 unknown
 const HTF_COLOR = { 1: 'var(--long)', '-1': 'var(--short)', 0: 'var(--text-dim)' }
 const TREND_LABEL = { bullish: 'Bullish', bearish: 'Bearish', neutral: 'Neutral' }
 
@@ -296,8 +296,8 @@ export default function App() {
         {config && (
           <span
             className="mode-badge"
-            style={pulse && HTF_COLOR[pulse.htf_trend] ? { color: HTF_COLOR[pulse.htf_trend] } : undefined}
-            title={pulse ? t('{ticker} {tf} trend', { ticker: pulse.ticker, tf: pulse.htf || config.htf_bias }) : undefined}
+            style={pulse && HTF_COLOR[pulse.htf_bias] ? { color: HTF_COLOR[pulse.htf_bias] } : undefined}
+            title={pulse ? t('HTF filter ({ticker} {tf}): green = last closed bar above its FRAMA line (longs pass), red = below (shorts pass)', { ticker: pulse.ticker, tf: pulse.htf || config.htf_bias }) : undefined}
           >
             HTF {pulse?.htf || config.htf_bias}
           </span>

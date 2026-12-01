@@ -255,40 +255,6 @@ def clear_htf_cache():
     """Resets the HTF bias cache — call when !htf changes."""
     _htf_cache.clear()
 
-async def get_htf_trend(exchange: ccxt.Exchange, ticker: str, tf: Optional[str] = None) -> int:
-    """Trend of the HTF for the top-bar badge: 1 up, -1 down, 0 unknown. tf = the trading timeframe
-    of the chart on screen, so a timeframe with its own HTF (1h -> 4h) shows that HTF's trend;
-    without it the global HTF_BIAS (1d by default).
-
-    Direction of the Supertrend (the same one the web TA tab draws, indicators.calculate_supertrend, with the Settings parameters)
-    on the last CLOSED HTF bar. Informational only: no filter or signal uses it (the HTF
-    filter keeps using the FRAMA-based get_htf_bias()).
-    """
-    htf = _cfg.htf_for(tf) if tf else _cfg.HTF_BIAS
-    cache_key = f"trend_{ticker}_{htf}"
-    cached = _htf_cache.get(cache_key)
-    if cached is not None:
-        return cached
-    try:
-        bars = await safe_fetch_ohlcv(exchange, ticker, htf, limit=150)
-        if not bars:
-            return 0
-        df_htf = parse_ohlcv(bars)
-        if not validate_dataframe(df_htf, 50):
-            return 0
-        closed = df_htf.iloc[:-1]  # drop the still-forming bar
-        _, direction = calculate_supertrend(
-            closed["high"].to_numpy(dtype=float), closed["low"].to_numpy(dtype=float),
-            closed["close"].to_numpy(dtype=float), _cfg.SUPERTREND_PERIOD, _cfg.SUPERTREND_MULT,
-        )
-        trend = int(direction[-1])
-        _htf_cache.set(cache_key, trend)
-        return trend
-    except Exception as e:
-        logger.warning(f"HTF trend ({ticker} {htf}): {e}")
-        return 0
-
-
 async def get_htf_bias(exchange: ccxt.Exchange, ticker: str, timeframe: str) -> int:
     """Returns the HTF bias, with caching.
 

@@ -25,6 +25,7 @@ export default {
     'loading…': 'загрузка…',
     'Log out': 'Выйти',
     '{ticker} {tf} trend': 'Тренд {ticker} {tf}',
+    'HTF filter ({ticker} {tf}): green = last closed bar above its FRAMA line (longs pass), red = below (shorts pass)': 'Фильтр HTF ({ticker} {tf}): зелёный — последний закрытый бар выше линии FRAMA (проходят лонги), красный — ниже (проходят шорты)',
     '≈{lev}x lev': '≈{lev}x плечо',
     'Estimate from the current adaptive SL, regime and on-chain delta (same formula as a real entry, without the volume step). The Discord signal shows the final leverage.':
       'Оценка по текущему адаптивному SL, режиму и on-chain дельте (та же формула, что и при реальном входе, но без шага по объёму). Итоговое плечо показано в сигнале Discord.',
@@ -58,6 +59,7 @@ export default {
     'loading…': 'იტვირთება…',
     'Log out': 'გასვლა',
     '{ticker} {tf} trend': '{ticker} {tf} ტრენდი',
+    'HTF filter ({ticker} {tf}): green = last closed bar above its FRAMA line (longs pass), red = below (shorts pass)': 'HTF ფილტრი ({ticker} {tf}): მწვანე — ბოლო დახურული ბარი FRAMA-ს ხაზზემოთაა (გადის ლონგები), წითელი — ქვემოთ (გადის შორტები)',
     '≈{lev}x lev': '≈{lev}x ლევერიჯი',
     'Estimate from the current adaptive SL, regime and on-chain delta (same formula as a real entry, without the volume step). The Discord signal shows the final leverage.':
       'შეფასება მიმდინარე ადაპტური SL-ის, რეჟიმისა და on-chain დელტას მიხედვით (იგივე ფორმულა, რაც რეალური შესვლისას, მოცულობის ეტაპის გარეშე). საბოლოო ლევერიჯი ნაჩვენებია Discord-ის სიგნალში.',
