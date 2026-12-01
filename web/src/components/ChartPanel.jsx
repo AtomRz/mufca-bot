@@ -3,6 +3,7 @@ import { createChart, ColorType, LineStyle } from 'lightweight-charts'
 import { useTheme } from '../theme'
 import { api } from '../api'
 import { useI18n } from '../i18n'
+import { MAX_USER_LINES, LINE_STYLES, newLineId, roundPrice, PriceInput, LineTitleInput, LineColorSwatch, attachOhlcBox } from './chartExtras'
 
 
 const BARS_OPTIONS = [100, 200, 300, 500, 1000, 2000]
@@ -108,70 +109,6 @@ function toLineData(times, values) {
     }
   }
   return out
-}
-
-const MAX_USER_LINES = 20
-const LINE_STYLES = { solid: LineStyle.Solid, dashed: LineStyle.Dashed, dotted: LineStyle.Dotted }
-const newLineId = () => Math.random().toString(36).slice(2, 10)
-const roundPrice = (p) => Number(Number(p).toPrecision(8))
-
-// price text box of a user line: type a number, Enter / leaving the box moves the line there
-function PriceInput({ value, onCommit }) {
-  const [text, setText] = useState(String(roundPrice(value)))
-  useEffect(() => { setText(String(roundPrice(value))) }, [value])
-  const commit = () => {
-    const v = Number(String(text).replace(',', '.'))
-    if (Number.isFinite(v) && v > 0) {
-      if (roundPrice(v) !== roundPrice(value)) onCommit(roundPrice(v))
-    } else {
-      setText(String(roundPrice(value)))
-    }
-  }
-  return (
-    <input
-      className="line-price-input" type="text" inputMode="decimal" value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
-    />
-  )
-}
-
-// short free-text label of a user line (shown on the price axis); Enter / leaving the box saves it
-function LineTitleInput({ value, onCommit, placeholder }) {
-  const [text, setText] = useState(value || '')
-  useEffect(() => { setText(value || '') }, [value])
-  const commit = () => { if (text.trim() !== (value || '')) onCommit(text.trim()) }
-  return (
-    <input
-      className="line-title-input" type="text" maxLength={32} value={text} placeholder={placeholder}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
-    />
-  )
-}
-
-// colour square of a user line: click it to pick a colour (saved shortly after the last change)
-function LineColorSwatch({ value, onCommit, label }) {
-  const [color, setColor] = useState(value)
-  const timer = useRef(null)
-  useEffect(() => { setColor(value) }, [value])
-  useEffect(() => () => clearTimeout(timer.current), [])
-  const change = (v) => {
-    setColor(v)
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => onCommit(v), 500)
-  }
-  return (
-    <label className="line-color" style={{ background: color }} title={label}>
-      <input
-        type="color" value={color} aria-label={label}
-        onChange={(e) => change(e.target.value)}
-        onBlur={() => { clearTimeout(timer.current); if (color !== value) onCommit(color) }}
-      />
-    </label>
-  )
 }
 
 export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticker, tf, onTickerChange, onTfChange, onLoadingChange }) {
@@ -652,37 +589,8 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     chart.timeScale().subscribeVisibleLogicalRangeChange(vpRedraw)
     chart.subscribeCrosshairMove(vpRedraw)
 
-    // Hovered candle's open / high / low / close. Written straight into the DOM box so a
-    // mouse move never re-renders this big component; the box hides when the crosshair
-    // leaves the candles (or sits on a gap with no bar).
-    const fmtPx = (p) => {
-      const a = Math.abs(p)
-      return p.toLocaleString('en-US', { minimumFractionDigits: a >= 100 ? 2 : a >= 1 ? 4 : 6, maximumFractionDigits: a >= 100 ? 2 : a >= 1 ? 4 : 6 })
-    }
-    const onOhlcMove = (param) => {
-      const el = ohlcRef.current
-      if (!el) return
-      const bar = param && param.seriesData ? param.seriesData.get(candle) : null
-      if (!bar || bar.open === undefined) { el.style.display = 'none'; return }
-      const up = bar.close >= bar.open
-      const chg = bar.open ? ((bar.close - bar.open) / bar.open) * 100 : 0
-      const cells = [['O', bar.open], ['H', bar.high], ['L', bar.low], ['C', bar.close]]
-      el.textContent = ''
-      for (const [k, v] of cells) {
-        const sp = document.createElement('span')
-        sp.className = 'ohlc-cell'
-        const lab = document.createElement('b')
-        lab.textContent = k
-        sp.append(lab, fmtPx(v))
-        el.appendChild(sp)
-      }
-      const ch = document.createElement('span')
-      ch.className = 'ohlc-cell ' + (up ? 'ohlc-up' : 'ohlc-down')
-      ch.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%'
-      el.appendChild(ch)
-      el.style.display = 'flex'
-    }
-    chart.subscribeCrosshairMove(onOhlcMove)
+    // hovered candle's O/H/L/C box (see chartExtras.jsx)
+    const detachOhlc = attachOhlcBox(chart, candle, ohlcRef)
 
     // 🆕 FIX (Android client): in the Android app, the WebView is wrapped in
     // SwipeRefreshLayout — a vertical swipe on the chart competed with
@@ -706,7 +614,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
       window.removeEventListener('resize', handleResize)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(vpRedraw)
       chart.unsubscribeCrosshairMove(vpRedraw)
-      chart.unsubscribeCrosshairMove(onOhlcMove)
+      detachOhlc()
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchend', onTouchEnd)
       el.removeEventListener('touchcancel', onTouchEnd)
