@@ -140,15 +140,6 @@ _FAIL_COOLDOWN_S = 60.0
 _bench_fail_ts: Dict[Tuple[str, str], float] = {}
 
 
-def clear_relative_strength_cache():
-    """Resets the relative-strength cache."""
-    global _rs_cache
-    with _rs_cache_lock:
-        _rs_cache = {}
-        _bench_cache.clear()
-        _bench_fail_ts.clear()
-
-
 async def get_relative_strength(
     exchange: ccxt.Exchange,
     asset_df: pd.DataFrame,

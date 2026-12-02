@@ -167,11 +167,6 @@ def metric_series(df: pd.DataFrame, tf_ms: int, baseline_days: float, metric: st
     return _IMPL[metric](df, tf_ms, baseline_days)
 
 
-def metric_frame(df: pd.DataFrame, tf_ms: int, baseline_days: float) -> pd.DataFrame:
-    """All METRICS side by side (columns = metric names) - one pass for the tuner."""
-    return pd.DataFrame({m: metric_series(df, tf_ms, baseline_days, m) for m in METRICS}, index=df.index)
-
-
 def _span(tf_ms: int, baseline_days: float, metric: str) -> int:
     n = baseline_bars(tf_ms, baseline_days)
     if metric == "how":
@@ -194,16 +189,6 @@ def metric_at(df: pd.DataFrame, idx: int, tf_ms: int, baseline_days: float,
     except Exception:
         return None
     return v if math.isfinite(v) else None
-
-
-def ratio_series(df: pd.DataFrame, tf_ms: int, baseline_days: float) -> pd.Series:
-    """Back-compat alias: the 'bar' metric."""
-    return metric_series(df, tf_ms, baseline_days, "bar")
-
-
-def ratio_at(df: pd.DataFrame, idx: int, tf_ms: int, baseline_days: float) -> Optional[float]:
-    """Back-compat alias: the 'bar' metric of one bar."""
-    return metric_at(df, idx, tf_ms, baseline_days, "bar")
 
 
 def passes(ratio: Optional[float], threshold: float) -> bool:

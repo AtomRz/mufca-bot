@@ -23,10 +23,9 @@ the ones that vanished; kv_save skips a document that is identical to what is st
 SQL injection rules (every function in this file follows them):
     1. Values are ALWAYS bound parameters (`?`). No f-strings / concatenation / %
        formatting ever builds SQL text from data.
-    2. Identifiers (table / column names) never come from callers. Where a caller
-       picks a column or direction (query_signals order_by), the choice is mapped
-       through a fixed whitelist and the SQL text only ever contains the mapped
-       constant.
+    2. Identifiers (table / column names) never come from callers. If a caller
+       ever has to pick one, the choice must be mapped through a fixed whitelist
+       so the SQL text only contains the mapped constant.
     3. ticker / tf / side / track / exit_type are validated against a strict
        pattern before they touch the database, so garbage from the web API or a
        Discord command is rejected early instead of being stored.
@@ -57,14 +56,6 @@ _EXIT_RE = re.compile(r"^[a-z0-9_]{1,30}$")
 _KV_NAME_RE = re.compile(r"^[a-z0-9_]{1,60}$")
 SIDES = ("long", "short")
 _MISSING = object()  # "no such document" marker for kv_load
-
-# Whitelisted ORDER BY choices (rule 2): the caller's string is only a lookup key.
-_ORDER_BY = {
-    "pos": "pos ASC",
-    "newest": "ts DESC, id DESC",
-    "oldest": "ts ASC, id ASC",
-}
-
 
 class StorageError(Exception):
     """A problem the caller can show to the user as-is."""
@@ -302,59 +293,6 @@ def load_history() -> Dict:
 
 def count_signals() -> int:
     return _conn().execute("SELECT COUNT(*) FROM signals").fetchone()[0]
-
-
-def query_signals(
-    ticker: Optional[str] = None,
-    tf: Optional[str] = None,
-    side: Optional[str] = None,
-    track: Optional[str] = None,
-    exit_type: Optional[str] = None,
-    since: Optional[str] = None,
-    order_by: str = "pos",
-    limit: Optional[int] = None,
-) -> List[Dict]:
-    """Filtered read straight from SQL. Every filter is optional and bound as a
-    parameter; `order_by` is a key of the whitelist, never SQL text."""
-    where: List[str] = []
-    params: List[Any] = []
-    if ticker is not None:
-        where.append("ticker = ?")
-        params.append(_check(ticker, _TICKER_RE, "ticker"))
-    if tf is not None:
-        where.append("tf = ?")
-        params.append(_check(tf, _TF_RE, "timeframe"))
-    if side is not None:
-        where.append("side = ?")
-        params.append(_check_side(side))
-    if track is not None:
-        where.append("track = ?")
-        params.append(_check(track, _TRACK_RE, "track"))
-    if exit_type is not None:
-        where.append("exit_type = ?")
-        params.append(_check(exit_type, _EXIT_RE, "exit_type"))
-    if since is not None:
-        if not isinstance(since, str) or len(since) > 40:
-            raise StorageError(f"Invalid since: {since!r}")
-        where.append("ts >= ?")
-        params.append(since)
-    order_sql = _ORDER_BY.get(order_by)
-    if order_sql is None:
-        raise StorageError(f"Invalid order_by: {order_by!r}")
-    sql = "SELECT payload FROM signals"
-    if where:
-        sql += " WHERE " + " AND ".join(where)  # `where` holds only constant fragments above
-    sql += " ORDER BY " + order_sql              # constant from the whitelist
-    if limit is not None:
-        sql += " LIMIT ?"
-        params.append(int(limit))
-    out: List[Dict] = []
-    for (payload,) in _conn().execute(sql, params):
-        try:
-            out.append(json.loads(payload))
-        except ValueError:
-            continue
-    return out
 
 
 def clear_history() -> None:

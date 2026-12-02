@@ -632,10 +632,6 @@ def analyze_cached(symbol: str, df: pd.DataFrame, **overrides) -> Dict:
     return res
 
 
-def clear_cache() -> None:
-    _CACHE.clear()
-
-
 async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: str = "1d") -> Dict:
     """Everything the web TA tab needs from one OHLCV fetch on timeframe `tf` (4h / 1d / 1w): candles
     (the forming bar is included, flagged), trend lines + pattern (closed bars only) and S/R for context."""

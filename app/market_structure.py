@@ -569,12 +569,6 @@ _ms_cache: Dict[Tuple[str, str], Tuple[tuple, "MarketStructure"]] = {}
 _ms_cache_lock = threading.Lock()
 
 
-def clear_market_structure_cache():
-    global _ms_cache
-    with _ms_cache_lock:
-        _ms_cache = {}
-
-
 def get_market_structure(
     df: pd.DataFrame,
     ticker: str,
@@ -589,8 +583,7 @@ def get_market_structure(
     cache_key = (ticker, timeframe)
     # 🆕 FIX: the snapshot used to be reused for the whole bar keyed on bar_time
     # alone — so a VP/zone/S-R setting changed from the web UI had no effect on
-    # signals until the next bar (clear_market_structure_cache() is never
-    # called), and a backtest slice ending on the same bar_time but with a
+    # signals until the next bar, and a backtest slice ending on the same bar_time but with a
     # different amount of history could be served to the live scan. The
     # fingerprint covers both: same bar, same df length, same settings.
     fingerprint = (
