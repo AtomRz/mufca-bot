@@ -159,6 +159,7 @@ async def help_cmd(ctx):
         "`!autopsy [pair] [tf] [bars] [swing=N]` — what the indicators showed at LOSING signals and at MISSED reversals (swings ≥ N×ATR, default 3): which states lose more, which turns got no signal and why. Measurement only, nothing is changed",
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
+        "`!andsim [pair] [tf] [bars]` — would blocking U-track entries that the Andean oscillator does not confirm have paid? Baseline vs 12 rules (2 readings of 'Andean confirms' × 6 scopes: all / long / short / TREND…), net PnL per pair/timeframe, older 60% vs newest 40%, plus the latest U trades with their Andean state. Measurement only, nothing is changed",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
         "`!pinfilter <pair> <tf> chop=off slope=off` — set filters by hand for one pair/timeframe (`default` removes the pin)",
         "`!filterstats [pair] [tf]` / `!filterstats reset` — live funnel: how many raw signals each filter rejected (counters only)",
@@ -3212,6 +3213,113 @@ async def htfsim_cmd(ctx, *args):
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"htfsim command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Error: {e}")
+
+
+_AND_VERDICT = {"helps": "✅ helps", "hurts": "❌ hurts", "mixed": "🟨 mixed", "too_few": "⬜ too few blocked"}
+
+
+def _andsim_lines(result: dict) -> list:
+    """Discord text of andsim.run_andsim(): per pair/timeframe the U-track split by Andean
+    confirmation, one line per rule, and the latest U trades with their Andean state."""
+    lines = []
+    scopes = result["scopes"]
+    for ticker, per_tf in result["results"].items():
+        for tf, r in per_tf.items():
+            bu = r["baseline_u"]["total"]
+            lines.append(f"\n**{ticker} {tf}** — baseline (current filter set): n={r['baseline']['total']['n']}, "
+                         f"net {r['baseline']['total']['total']:+.2f}% · U-track n={bu['n']}, net {bu['total']:+.2f}%, win {bu['win_rate']:.0%}")
+            for definition in result["definitions"]:
+                lines.append(f"_Andean confirms = {result['definitions'][definition]}_")
+                for row in (x for x in r["rules"] if x["definition"] == definition):
+                    c, u, d = row["confirmed"]["total"], row["unconfirmed"]["total"], row["delta"]
+                    if c["n"] + u["n"] == 0:
+                        continue
+                    z = f", z={d['z']:+.1f}" if d["z"] is not None else ""
+                    lines.append(
+                        f"• {scopes[row['scope']]}: confirmed n={c['n']} avg {c['avg']:+.3f}% win {c['win_rate']:.0%} | "
+                        f"not confirmed n={u['n']} avg {u['avg']:+.3f}% win {u['win_rate']:.0%}\n"
+                        f"   block the unconfirmed: {d['gain']:+.2f}%{z} · early {d['early']:+.2f}% / late {d['late']:+.2f}% "
+                        f"· {d['extra_trades']:+d} trades → {_AND_VERDICT[d['verdict']]}")
+            if r["recent"]:
+                lines.append("Latest U-track trades (signal bar open, UTC · Andean osc / signal line · confirms rel/sign):")
+                for t in r["recent"]:
+                    mark = lambda v: "—" if v is None else "✅" if v else "❌"
+                    lines.append(f"  {t['ts']} {t['side']:<5} {t['regime'] or '-':<6} {t['net']:+.2f}% {t['exit_type'] or '-':<12} "
+                                 f"{t['osc']:+.3f} / {t['sig']:+.3f}  {mark(t['rel'])} {mark(t['sign'])}")
+    cons = result.get("consistent") or []
+    if cons:
+        lines.append("\n🔗 **Helps on every pair of the same timeframe (both windows):**")
+        for c in cons:
+            lines.append(f"✅ {c['tf']}: block {result['scopes'][c['scope']]} without Andean confirmation "
+                         f"({c['definition']}) — {', '.join(c['pairs'])}")
+    else:
+        lines.append("\nNo rule helps in both windows on every pair of a timeframe.")
+    return lines
+
+
+@core.bot.command(name="andsim", aliases=["andeancheck"])
+async def andsim_cmd(ctx, *args):
+    """
+    Would blocking U-track entries that the Andean oscillator does not confirm have paid?
+    MEASUREMENT ONLY - nothing is applied. The U-track fires on a UT Bot flip alone. This replays each
+    pair/timeframe's CURRENT filter set and, for 12 rules (two readings of "Andean confirms" - the
+    oscillator vs its signal line, and above/below zero - times six scopes: all U entries, longs, shorts,
+    and each of those in the TREND regime only), removes the unconfirmed U triggers and compares the net
+    PnL (fee per trade deducted) with the baseline in the older 60% and the newest 40% of the history.
+    A rule is ✅ only if it earns more in BOTH windows and blocks at least 10 trades; the last lines list
+    what helps on every pair of the same timeframe. Also lists the latest U trades with the Andean state
+    on their signal bar.
+
+    Usage: !andsim [pair] [tf] [bars]
+      !andsim 1h 9900   - every pair on 1h, long history
+    Shares the one-at-a-time simulation slot with !autopsy / !tp1sim / !compsim / !filtersim / !indoptim.
+    """
+    import andsim
+    ticker = tf = ""
+    num_bars = 6000
+    for a in args:
+        if a.upper() in TICKERS:
+            ticker = a.upper()
+        elif a.lower() in TIMEFRAMES:
+            tf = a.lower()
+        elif a.isdigit():
+            num_bars = _clamp_bars(int(a))
+        else:
+            await ctx.send(f"❌ Don't know `{a}` — expected a tracked pair, timeframe or bar count.")
+            return
+
+    exchange = core._exchange_ref
+    if exchange is None:
+        await ctx.send("❌ Not connected to the exchange yet.")
+        return
+    scope_tickers = [ticker] if ticker else list(TICKERS)
+    scope_tfs = [tf] if tf else list(TIMEFRAMES)
+
+    try:
+        result = await _run_sim_job(
+            ctx, "andsim", {"ticker": ticker or None, "tf": tf or None, "num_bars": num_bars},
+            lambda progress: andsim.run_andsim(exchange, scope_tickers, scope_tfs, num_bars, progress=progress),
+            intro=(f"⏳ Andean confirmation of the U-track: {len(scope_tickers)} pair(s) × {len(scope_tfs)} tf(s), "
+                   f"{num_bars} bars (measurement only, nothing is changed)."),
+        )
+        if result is None:
+            return
+        head = [f"**🧭 Andean confirmation of the U-track** — net of {result['fee_pct']}% fee per trade, early window = "
+                f"oldest {result['train_fraction']:.0%} of the bars, late = the rest"]
+        for c in result["bar_coverage"]:
+            if c["got"] < c["requested"]:
+                head.append(f"⚠️ {c['ticker']} {c['tf']}: requested {c['requested']} bars, got {c['got']}")
+        for sk in result.get("skipped", []):
+            head.append(f"❌ {sk['ticker']} {sk['tf']}: skipped — {sk['reason']}")
+        lines = head + _andsim_lines(result)
+        if not result["results"]:
+            lines.append("No pair/timeframe produced a result — see the reasons above.")
+        lines.append("\nNothing was applied. 12 rules are tested per pair, so one can look good by chance — only a rule that "
+                     "helps in both windows on every pair is worth a switch (and the blocked entries would go to shadow tracking).")
+        await _send_chunked(ctx, "\n".join(lines))
+    except Exception as e:
+        logger.error(f"andsim command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
 
 

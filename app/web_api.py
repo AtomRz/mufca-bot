@@ -1088,6 +1088,30 @@ async def run_htfsim_endpoint(body: HtfSimIn):
     )
 
 
+class AndSimIn(BaseModel):
+    ticker: Optional[str] = None
+    tf: Optional[str] = None
+    num_bars: int = Field(6000, ge=300, le=20000)
+
+
+@app.post("/api/andsim")
+async def run_andsim_endpoint(body: AndSimIn):
+    """Would blocking U-track entries that the Andean oscillator does not confirm have paid (same
+    computation as the Discord !andsim, both call andsim.run_andsim())? Baseline vs 12 rules, net PnL
+    in the early and the late window per pair/timeframe, plus the latest U trades with their Andean
+    state. MEASUREMENT ONLY - nothing is applied or changed.
+
+    Background job, same contract as /api/autopsy: 202 + job now, poll
+    GET /api/sim-jobs/{id} for the result. 409 if another simulation is running."""
+    import andsim
+    exchange, scope_tickers, scope_tfs = _sim_scope(body.ticker, body.tf)
+    return _start_sim_job(
+        "andsim",
+        {"ticker": body.ticker, "tf": body.tf, "num_bars": body.num_bars},
+        lambda progress: andsim.run_andsim(exchange, scope_tickers, scope_tfs, body.num_bars, progress=progress),
+    )
+
+
 @app.get("/api/filter-overrides")
 async def get_filter_overrides():
     """Filter sets pinned per ticker/timeframe by the auto-tuner (they win over
