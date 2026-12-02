@@ -101,10 +101,6 @@ def update_shock(ticker: str, timeframe: str, bar_time: int, closes, atrs, idx: 
     return info
 
 
-def get_active_shock(ticker: str, timeframe: str) -> Optional[Dict]:
-    return _active_shocks.get((ticker, timeframe))
-
-
 def get_active_shocks() -> List[Dict]:
     """Snapshot of every active shock (for /api/status and alerts)."""
     return [dict(v) for v in _active_shocks.values()]

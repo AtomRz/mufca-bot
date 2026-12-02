@@ -250,20 +250,6 @@ def coverage() -> List[Dict[str, Any]]:
     return out
 
 
-def list_gaps(market: str, ticker: str, tf: str) -> List[Tuple[int, int]]:
-    """Recorded gaps as (from_ts, to_ts) open times (inclusive), oldest first."""
-    _check_market(market)
-    _check_ticker(ticker)
-    _check_tf(tf)
-    return [
-        (a, b)
-        for a, b in _conn().execute(
-            "SELECT from_ts, to_ts FROM gaps WHERE market = ? AND ticker = ? AND tf = ? ORDER BY from_ts",
-            (market, ticker, tf),
-        )
-    ]
-
-
 def db_size_bytes() -> int:
     try:
         return sum(

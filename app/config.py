@@ -1463,11 +1463,6 @@ def volume_gate_rule(ticker: Optional[str], timeframe: Optional[str]) -> Tuple[s
         return VOLUME_GATE["metric"], float(VOLUME_GATE["threshold"])
 
 
-def volume_gate_threshold(ticker: Optional[str], timeframe: Optional[str]) -> float:
-    """Minimum value in force for one (ticker, tf) - see volume_gate_rule."""
-    return volume_gate_rule(ticker, timeframe)[1]
-
-
 def set_volume_gate(enabled: Optional[bool] = None, threshold: Optional[float] = None,
                     baseline_days: Optional[int] = None, metric: Optional[str] = None) -> dict:
     """Updates the global switch / default threshold / baseline window / default

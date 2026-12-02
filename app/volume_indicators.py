@@ -234,36 +234,6 @@ def volume_leverage_adjustment_v3(info: Dict, side: str, base_lev: int) -> Tuple
         return new_lev, f"VOL_NEUTRAL: lev unchanged {new_lev}x"
 
 
-def volume_filter_v3(df: pd.DataFrame, side: str, regime: str,
-                     obv_period: int = 20) -> Tuple[bool, str, Dict]:
-    """
-    Volume Filter v3 — score-based, almost never rejects.
-
-    Returns: (passed, reason, info)
-    passed is almost always True except for critical conditions.
-    """
-    info = volume_flow_signal_v3(df, obv_period)
-    rel_vol = info["rel_vol"]
-    score = info["score"]
-
-    # Only hard reject: critically low volume (manipulation risk)
-    if rel_vol < 0.3:
-        return False, f"CRITICAL_LOW_VOL(RV={rel_vol:.2f}): reject", info
-
-    # Regime context
-    directional = volume_score_for_side(info, side)
-
-    if regime == "CHAOS":
-        return True, f"CHAOS: vol ignored (score={directional:+.2f})", info
-
-    # All other cases: PASS with scoring info
-    if directional > 0.3:
-        return True, f"VOL_ALIGN({directional:+.2f},RV={rel_vol:.1f}): pass", info
-    elif directional < -0.3:
-        return True, f"VOL_MISALIGN({directional:+.2f},RV={rel_vol:.1f}): pass", info
-    else:
-        return True, f"VOL_NEUTRAL({directional:+.2f},RV={rel_vol:.1f}): pass", info
-
 # 🆕 REMOVED (dead code cleanup): the "BACKWARD COMPATIBILITY" block that
 # used to live here — volume_flow_signal(), volume_confirm(),
 # volume_filter(), volume_leverage_adjustment(), plus
