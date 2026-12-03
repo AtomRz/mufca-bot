@@ -183,6 +183,26 @@ export const api = {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   },
+  // snapshot of mufca.db / candles.db (push tokens stripped) - saved as a blob like the backups
+  exportDatabase: async (name) => {
+    const token = getAuthToken()
+    const res = await fetch(`${BASE}/api/db-export/${encodeURIComponent(name)}`, {
+      headers: token ? { Authorization: `Basic ${token}` } : {},
+    })
+    if (!res.ok) {
+      let msg = res.statusText || 'Export failed'
+      try { msg = (await res.json()).detail || msg } catch (e) { /* not JSON */ }
+      throw new Error(msg)
+    }
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${name === 'candles' ? 'candles' : 'mufca'}.db`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  },
   getHistorySources: () => request('/api/history/sources'),
   tagHistorySources: () => request('/api/history/sources/tag', { method: 'POST' }),
   getHistoryOrder: () => request('/api/history/order'),

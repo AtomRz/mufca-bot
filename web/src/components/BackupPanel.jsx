@@ -211,6 +211,15 @@ function BackupsSection({ refreshKey, onHistoryChanged }) {
         <button className="btn" onClick={load} disabled={busy}>{t('Refresh')}</button>
       </div>
 
+      <p style={{ ...small, margin: '4px 0 8px' }}>
+        {rich(t('Export databases: a consistent copy of {mufca} (signals, state, filter stats, spread history) and {candles} (candle archive) for offline testing. Push-device tokens are removed from the first one.'), { mufca: <code>mufca.db</code>, candles: <code>candles.db</code> })}
+      </p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        <button className="btn" disabled={busy} onClick={() => run(() => api.exportDatabase('mufca'), () => t('Export started: {name}.', { name: 'mufca.db' }))}>{t('Export mufca.db')}</button>
+        <button className="btn" disabled={busy} onClick={() => run(() => api.exportDatabase('candles'), () => t('Export started: {name}.', { name: 'candles.db' }))}>{t('Export candles.db')}</button>
+        <button className="btn" disabled={busy} onClick={() => run(async () => { await api.exportDatabase('mufca'); await api.exportDatabase('candles') }, () => t('Export started: {name}.', { name: 'mufca.db + candles.db' }))}>{t('Export both')}</button>
+      </div>
+
       <Notice notice={notice} />
       {error && <p style={{ color: 'var(--short)', fontSize: 13 }}>{t('Failed: {error}', { error })}</p>}
       {data && data.backups.length === 0 && <p style={small}>{t('No backups yet.')}</p>}
