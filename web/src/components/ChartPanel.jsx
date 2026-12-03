@@ -36,17 +36,17 @@ function fmtCountdown(sec) {
 
 export const DEFAULT_COLORS = {
   frama: '#e8a33d',
-  bb: '#7c8797',
-  support: '#45d0a5',
-  resistance: '#f2637a',
+  bb: '#1a75ff',
+  support: '#3df5e9',
+  resistance: '#d6d6d6',
   poc: '#e6c619',
-  mfi_line: '#8b93ff',
-  mfi_overbought: '#f2637a',
-  mfi_oversold: '#45d0a5',
+  mfi_line: '#4f80f3',
+  mfi_overbought: '#f50a31',
+  mfi_oversold: '#12f321',
   candle_up: '#45d0a5',
   candle_down: '#f2637a',
-  tp_line: '#45d0a5',
-  sl_line: '#f2637a',
+  tp_line: '#3cdf01',
+  sl_line: '#ff0000',
   signal_long: '#45d0a5',
   signal_short: '#f2637a',
   demand_zone: '#45d0a5',
@@ -57,12 +57,12 @@ export const DEFAULT_COLORS = {
   smc_fvg_bull: '#4aa3ff',
   smc_fvg_bear: '#b07cff',
   // 🆕 Nadaraya-Watson envelope on the TA tab (configurable in Settings)
-  nwe_upper: '#45d0a5',
-  nwe_lower: '#f2637a',
+  nwe_upper: '#4fbf8b',
+  nwe_lower: '#d70909',
   nwe_mid: '#8b93a1',
   // 🆕 Supertrend on the TA tab (configurable in Settings)
-  supertrend_up: '#45d0a5',
-  supertrend_down: '#f2637a',
+  supertrend_up: '#4dd043',
+  supertrend_down: '#fb4160',
   // 🆕 user-drawn horizontal lines (configurable in Settings)
   user_line: '#4aa3ff',
 }
