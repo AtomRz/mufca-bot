@@ -17,6 +17,7 @@ Endpoints:
   POST /api/config/chop                 — {"tf": "1h", "value": 55.0}
   POST /api/config/tpconfig             — {"param": "mode"|"limit"|"keep"|"percentile"|"safe", "value": ...}
   GET/POST/DELETE /api/backups[/{id}[/download|/restore]] — backups of signals_history.json (Backup tab)
+  GET /api/db-export/{mufca|candles} — snapshot of a SQLite database for offline testing (Backup tab)
   GET /api/structcheck — read-only: would taking only structure-confirmed trades have paid in net PnL
   GET /api/history/sources, POST /api/history/sources/tag — origin of stored records
   POST /api/history/reconcile (job) + /api/history/reconcile/apply — backtest audit / fill / backfill
@@ -38,8 +39,9 @@ from urllib.parse import unquote
 
 import ccxt
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from starlette.responses import Response
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -86,6 +88,7 @@ import shadow as shadow_mod
 import filter_stats as filter_stats_mod
 import sim_jobs
 import history_backup
+import db_export
 import history_tools
 
 
@@ -1675,6 +1678,20 @@ async def download_backup(backup_id: str):
     return Response(
         content=data, media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="mufca-history-{backup_id}.json"'},
+    )
+
+
+@app.get("/api/db-export/{name}")
+async def export_database(name: str):
+    """A consistent snapshot of mufca.db or candles.db for offline testing (the push-device
+    tokens are stripped from mufca.db). Backup tab -> "Export databases"."""
+    try:
+        path, filename = await asyncio.to_thread(db_export.export_snapshot, name)
+    except db_export.ExportError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return FileResponse(
+        path, media_type="application/octet-stream", filename=filename,
+        background=BackgroundTask(db_export.cleanup, path),
     )
 
 
