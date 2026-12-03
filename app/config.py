@@ -190,16 +190,16 @@ ONCHAIN_INTERVAL_OPTIONS = (900, 1800, 3600)  # 15m / 30m / 1h
 ONCHAIN_INTERVAL_FILE = os.path.join(DATA_DIR, "onchain_interval.json")
 
 def load_onchain_interval() -> int:
-    data = safe_json_load(ONCHAIN_INTERVAL_FILE, {"seconds": 3600})
-    seconds = data.get("seconds", 3600)
-    return seconds if seconds in ONCHAIN_INTERVAL_OPTIONS else 3600
+    data = safe_json_load(ONCHAIN_INTERVAL_FILE, {"seconds": 1800})
+    seconds = data.get("seconds", 1800)
+    return seconds if seconds in ONCHAIN_INTERVAL_OPTIONS else 1800
 
 def save_onchain_interval(seconds: int):
     if seconds not in ONCHAIN_INTERVAL_OPTIONS:
         raise ValueError(f"onchain interval must be one of {ONCHAIN_INTERVAL_OPTIONS}, got {seconds}")
     safe_json_save(ONCHAIN_INTERVAL_FILE, {"seconds": seconds})
 
-ONCHAIN_CACHE_TTL = load_onchain_interval()   # seconds — balance refresh interval (default 1h)
+ONCHAIN_CACHE_TTL = load_onchain_interval()   # seconds — balance refresh interval (default 30m)
 
 # =====================================================================
 # 📉  DERIVATIVES (Funding Rate + Open Interest) — futures-only
@@ -312,8 +312,8 @@ DEFAULT_FILTER_TOGGLES = {
     "htf": True,         # enable_mtf_bias
     "fake_break": True,  # 🆕 used to always apply unconditionally, no input.bool equivalent
     "liq_sweep": True,   # 🆕 used to always apply unconditionally, no input.bool equivalent
-    "hurst": False,      # 🆕 off by default — new, unproven filter; opt-in until validated live
-    "spread": False,     # 🆕 off by default — starts in warm-up/logging-only mode, see SPREAD section below
+    "hurst": True,       # on by default (validated live; trending_only mode, see HURST section below)
+    "spread": True,      # on by default — starts in warm-up/logging-only mode, see SPREAD section below
 }
 
 def load_filter_toggles() -> dict:
@@ -368,8 +368,17 @@ def _clean_override_map(raw) -> dict:
                 out.setdefault(str(tk), {})[str(tf)] = clean
     return out
 
+# Pinned set used when filter_overrides.json does not exist yet (the auto-tuner's validated result for ETH 4h).
+_DEFAULT_OVERRIDES_ACTIVE = {
+    "ETH/USDT": {"4h": {"frama": True, "slope": False, "chop": True, "atr": True,
+                        "htf": True, "fake_break": True, "liq_sweep": False, "hurst": True}},
+}
+
+def _default_overrides() -> dict:
+    return {"active": _DEFAULT_OVERRIDES_ACTIVE, "previous": {}, "applied_at": 0, "meta": {}}
+
 def load_filter_overrides() -> dict:
-    data = safe_json_load(FILTER_OVERRIDES_FILE, _empty_overrides())
+    data = safe_json_load(FILTER_OVERRIDES_FILE, _default_overrides())
     if not isinstance(data, dict):
         data = {}
     meta = data.get("meta")
@@ -528,7 +537,7 @@ INDOPT_PLATEAU_SHARE = 0.6        # share of the winner's one-step neighbours th
 # below are a reasonable starting point (from that testing), not a tuned
 # value for every pair — adjust per pair/TF via the web Settings panel.
 HURST_WINDOW_FILE = os.path.join(DATA_DIR, "hurst_window.json")
-_HURST_WINDOW_DEFAULTS = {"1h": 221, "4h": 140}
+_HURST_WINDOW_DEFAULTS = {"1h": 261, "4h": 146}
 
 def load_hurst_window() -> dict:
     """🆕 FIX (2026-09 audit, point 4): validate the loaded shape instead of
@@ -584,7 +593,7 @@ HURST_WINDOW: dict = load_hurst_window()
 #     entry, which neither A nor U track is.
 HURST_FILE = os.path.join(DATA_DIR, "hurst_config.json")
 _HURST_DEFAULTS = {
-    "HURST_MIN_DEVIATION": 0.12,
+    "HURST_MIN_DEVIATION": 0.05,
     "HURST_MODE": "trending_only",   # "trending_only" | "symmetric"
 }
 
@@ -727,8 +736,8 @@ CHOP_THRESHOLD: dict = load_chop()
 
 INDICATOR_FILE = os.path.join(DATA_DIR, "indicator_config.json")
 _INDICATOR_DEFAULTS = {
-    "FRAMA_LEN": 22,
-    "FRAMA_MULT": 2.1,
+    "FRAMA_LEN": 18,
+    "FRAMA_MULT": 1.9,
     "MFI_LEN": 8,
     "MFI_TRAINING": 800,
     "AND_LEN": 23,
@@ -738,7 +747,7 @@ _INDICATOR_DEFAULTS = {
     "UT_PERIOD": 10,
     "BB_PERIOD": 20,
     "BB_STDDEV": 2.0,
-    "SR_PIVOT_WINDOW": 10,
+    "SR_PIVOT_WINDOW": 40,
     "SR_MAX_LEVELS": 4,
 }
 
@@ -835,7 +844,7 @@ ZONE_MIN_VOLUME_RATIO = _zone_config["min_volume_ratio"]
 # /api/config/smc-overlay, applied on the next chart request (no restart, no state reset).
 SMC_OVERLAY_FILE = os.path.join(DATA_DIR, "smc_overlay.json")
 _SMC_OVERLAY_DEFAULTS = {
-    "enabled": False,
+    "enabled": True,
     "show_breaks": True,    # BOS / CHoCH lines
     "show_fvg": True,       # still-open fair value gaps
     "swing_n": 5,           # bars on each side that confirm a swing high/low (bigger = fewer, more significant breaks)
@@ -929,11 +938,11 @@ SUPERTREND_MULT = _supertrend_config["mult"]
 VP_FILE = os.path.join(DATA_DIR, "volume_profile.json")
 _VP_DEFAULTS = {
     "enabled": True,
-    "bins": 50,               # price buckets across the lookback window's range
-    "lookback": 300,          # bars used to build the profile (independent of chart display limit)
+    "bins": 100,               # price buckets across the lookback window's range
+    "lookback": 200,          # bars used to build the profile (independent of chart display limit)
     "value_area_pct": 0.70,   # fraction of volume that defines the Value Area around POC
     "show_histogram": True,   # False = keep the POC line + Value Area band, drop the histogram bars
-    "histogram_side": "right",  # which edge of the chart the histogram bars grow from: "left" | "right"
+    "histogram_side": "left",  # which edge of the chart the histogram bars grow from: "left" | "right"
 }
 
 VP_HISTOGRAM_SIDES = ("left", "right")
@@ -1068,9 +1077,9 @@ TP1_SL_MODE_FRACTIONS = {
 TP1_SL_MODE_FILE = os.path.join(DATA_DIR, "tp1_sl_mode.json")
 
 def load_tp1_sl_mode() -> str:
-    data = safe_json_load(TP1_SL_MODE_FILE, {"tp1_sl_mode": "breakeven"})
-    mode = data.get("tp1_sl_mode", "breakeven")
-    return mode if mode in TP1_SL_MODE_FRACTIONS else "breakeven"
+    data = safe_json_load(TP1_SL_MODE_FILE, {"tp1_sl_mode": "half_tp1"})
+    mode = data.get("tp1_sl_mode", "half_tp1")
+    return mode if mode in TP1_SL_MODE_FRACTIONS else "half_tp1"
 
 def save_tp1_sl_mode(mode: str):
     if mode not in TP1_SL_MODE_FRACTIONS:
@@ -1140,7 +1149,7 @@ INTRABAR_CHECK_ENABLED = load_intrabar_check()
 # grounding  — let Gemini use Google Search for news/events (the news_risk field).
 #              Billed per search query by Google (see their pricing page).
 AI_FILTER_FILE = os.path.join(DATA_DIR, "ai_filter.json")
-AI_FILTER_DEFAULTS = {"enabled": True, "model": "gemini-3.8-flash", "timeout_s": 25, "grounding": True}
+AI_FILTER_DEFAULTS = {"enabled": True, "model": "gemini-3.5-flash-lite", "timeout_s": 60, "grounding": False}
 AI_TIMEOUT_OPTIONS = (10, 15, 25, 40, 60)
 
 def load_ai_filter() -> dict:
@@ -1248,9 +1257,17 @@ def _clean_entry_block_overrides(raw) -> dict:
                     out.setdefault(ticker, {}).setdefault(tf, {})[k] = m
     return out
 
+# Defaults when entry_block.json does not exist yet: U-track long is off in TREND, except on the
+# (pair, timeframe) combinations where the per-pair !compsim split showed it holds up.
+_ENTRY_BLOCK_DEFAULTS = {"a_long": "allow", "a_short": "allow", "u_long": "block_trend", "u_short": "allow"}
+_ENTRY_BLOCK_OVERRIDES_DEFAULTS = {
+    "ETH/USDT": {"1h": {"u_long": "allow"}},
+    "BTC/USDT": {"4h": {"u_long": "allow"}},
+}
+
 def load_entry_block() -> dict:
     data = safe_json_load(ENTRY_BLOCK_FILE, {})
-    out = {k: "allow" for k in ENTRY_BLOCK_KEYS}
+    out = dict(_ENTRY_BLOCK_DEFAULTS) if not os.path.exists(ENTRY_BLOCK_FILE) else {k: "allow" for k in ENTRY_BLOCK_KEYS}
     if isinstance(data, dict):
         for k in ENTRY_BLOCK_KEYS:
             if data.get(k) in ENTRY_BLOCK_MODES:
@@ -1258,6 +1275,8 @@ def load_entry_block() -> dict:
     return out
 
 def load_entry_block_overrides() -> dict:
+    if not os.path.exists(ENTRY_BLOCK_FILE):
+        return _clean_entry_block_overrides(_ENTRY_BLOCK_OVERRIDES_DEFAULTS)
     data = safe_json_load(ENTRY_BLOCK_FILE, {})
     if isinstance(data, dict):
         return _clean_entry_block_overrides(data.get(ENTRY_BLOCK_OVERRIDES_KEY))
@@ -1337,7 +1356,7 @@ def is_entry_blocked(track: str, side: str, regime: str,
 # median quote volume of the prior `baseline_days` on the same timeframe.
 #
 # Stored in one JSON file:
-#   enabled        - master switch (OFF by default: opt-in until validated)
+#   enabled        - master switch (ON by default)
 #   metric         - default volume metric (volume_gate.METRICS: bar / smooth /
 #                    thin / how); all read "high = liquid"
 #   threshold      - default minimum value; below it the entry is blocked
@@ -1355,8 +1374,14 @@ def is_entry_blocked(track: str, side: str, regime: str,
 # (the sims keep showing the unfiltered picture); the auto-tuner reads the
 # ratio of every trigger from the trigger table instead.
 VOLUME_GATE_FILE = os.path.join(DATA_DIR, "volume_filter.json")
-VOLUME_GATE_DEFAULT_THRESHOLD = 0.5
-VOLUME_GATE_DEFAULT_BASELINE_DAYS = 14
+VOLUME_GATE_DEFAULT_THRESHOLD = 0.4
+VOLUME_GATE_DEFAULT_BASELINE_DAYS = 60
+VOLUME_GATE_DEFAULT_ENABLED = True
+# Pins used when volume_filter.json does not exist yet (threshold 0.0 = gate OFF for that pair/tf).
+VOLUME_GATE_DEFAULT_OVERRIDES = {
+    "BTC/USDT": {"1h": {"metric": "thin", "threshold": 0.7}, "4h": {"metric": "bar", "threshold": 0.0}},
+    "ETH/USDT": {"1h": {"metric": "bar", "threshold": 0.0}, "4h": {"metric": "bar", "threshold": 0.0}},
+}
 VOLUME_GATE_METRICS = ("bar", "smooth", "thin", "how")  # keep in step with volume_gate.METRICS
 VOLUME_GATE_DEFAULT_METRIC = "bar"
 VOLUME_GATE_THRESHOLD_RANGE = (0.0, 5.0)
@@ -1410,9 +1435,12 @@ def _clean_volume_thresholds(raw) -> dict:
 
 
 def load_volume_gate() -> dict:
+    first_boot = not os.path.exists(VOLUME_GATE_FILE)
     data = safe_json_load(VOLUME_GATE_FILE, {})
     if not isinstance(data, dict):
         data = {}
+    if first_boot:
+        data = {"overrides": VOLUME_GATE_DEFAULT_OVERRIDES}
     lo, hi = VOLUME_GATE_THRESHOLD_RANGE
     thr = data.get("threshold")
     if isinstance(thr, bool) or not isinstance(thr, (int, float)) or not (lo <= float(thr) <= hi):
@@ -1427,7 +1455,7 @@ def load_volume_gate() -> dict:
     applied = data.get("applied_at")
     meta = data.get("meta")
     return {
-        "enabled": data.get("enabled") is True,
+        "enabled": data.get("enabled", VOLUME_GATE_DEFAULT_ENABLED) is True,
         "metric": metric,
         "threshold": float(thr),
         "baseline_days": int(days),
@@ -1543,9 +1571,9 @@ def drop_ticker_volume_thresholds(ticker: str) -> bool:
 # =====================================================================
 # 📈  HURST ANIS-LLOYD BIAS CORRECTION
 # =====================================================================
-# ON  (default) — the R/S Hurst estimate is Anis-Lloyd bias-corrected, so pure
+# ON  — the R/S Hurst estimate is Anis-Lloyd bias-corrected, so pure
 #                 noise reads ~0.5 at any window (see indicators.py header).
-# OFF           — legacy uncorrected estimate (noise reads ~0.58-0.61); the
+# OFF (default) — legacy uncorrected estimate (noise reads ~0.58-0.61); the
 #                 windows / HURST_MIN_DEVIATION tuned before the correction
 #                 were calibrated on it.
 # First-boot default comes from env HURST_BIAS_CORRECTION; after the first
@@ -1553,7 +1581,7 @@ def drop_ticker_volume_thresholds(ticker: str) -> bool:
 HURST_BIAS_CORRECTION_FILE = os.path.join(DATA_DIR, "hurst_bias_correction.json")
 
 def load_hurst_bias_correction() -> bool:
-    env_default = os.environ.get("HURST_BIAS_CORRECTION", "1").strip().lower() not in ("0", "false", "no", "off")
+    env_default = os.environ.get("HURST_BIAS_CORRECTION", "0").strip().lower() not in ("0", "false", "no", "off")
     return bool(_load_typed(HURST_BIAS_CORRECTION_FILE, {"enabled": env_default})["enabled"])
 
 def save_hurst_bias_correction(enabled: bool):
@@ -1607,7 +1635,7 @@ SHOCK_GUARD_BLOCK_ENTRIES = load_shock_guard_block_entries()
 SYSTEM_ALERTS_FILE = os.path.join(DATA_DIR, "system_alerts.json")
 
 def load_system_alerts_enabled() -> bool:
-    return _load_typed(SYSTEM_ALERTS_FILE, {"enabled": True})["enabled"]
+    return _load_typed(SYSTEM_ALERTS_FILE, {"enabled": False})["enabled"]
 
 def save_system_alerts_enabled(enabled: bool):
     safe_json_save(SYSTEM_ALERTS_FILE, {"enabled": bool(enabled)})
@@ -1665,26 +1693,26 @@ def save_onchain_bias_cache(bias: Optional[dict], last_fetch: float):
 COLORS_FILE = os.path.join(DATA_DIR, "chart_colors.json")
 _COLOR_DEFAULTS = {
     "frama": "#e8a33d",
-    "bb": "#7c8797",
-    "support": "#45d0a5",
-    "resistance": "#f2637a",
+    "bb": "#1a75ff",
+    "support": "#3df5e9",
+    "resistance": "#d6d6d6",
     "poc": "#e6c619",
-    "mfi_line": "#8b93ff",
-    "mfi_overbought": "#f2637a",
-    "mfi_oversold": "#45d0a5",
+    "mfi_line": "#4f80f3",
+    "mfi_overbought": "#f50a31",
+    "mfi_oversold": "#12f321",
     "candle_up": "#45d0a5",
     "candle_down": "#f2637a",
-    "tp_line": "#45d0a5",
-    "sl_line": "#f2637a",
+    "tp_line": "#3cdf01",
+    "sl_line": "#ff0000",
     "signal_long": "#45d0a5",
     "signal_short": "#f2637a",
     # 🆕 Nadaraya-Watson Envelope on the web TA tab
-    "nwe_upper": "#45d0a5",
-    "nwe_lower": "#f2637a",
+    "nwe_upper": "#4fbf8b",
+    "nwe_lower": "#d70909",
     "nwe_mid": "#8b93a1",
     # 🆕 Supertrend on the web TA tab
-    "supertrend_up": "#45d0a5",
-    "supertrend_down": "#f2637a",
+    "supertrend_up": "#4dd043",
+    "supertrend_down": "#fb4160",
     # 🆕 user-drawn horizontal lines on the web Chart tab
     "user_line": "#4aa3ff",
 }
@@ -1776,7 +1804,7 @@ SIGNAL_HISTORY_LIMIT = 25
 # baseline for the hit-rate feedback loop). A larger value lets a deepened
 # history (Backup tab -> backtest backfill) stay stored; the calibration window
 # itself (SIGNAL_HISTORY_LIMIT) is NOT changed by it.
-SIGNAL_HISTORY_KEEP = 0
+SIGNAL_HISTORY_KEEP = 200
 
 
 def history_keep() -> int:
@@ -1787,8 +1815,8 @@ def history_keep() -> int:
 
 
 TP_PERCENTILE = 0.75
-SAFE_TP_PERCENTILE = 0.50
-USE_SAFE_TP = False
+SAFE_TP_PERCENTILE = 0.58
+USE_SAFE_TP = True
 MIN_TP_PCT = 0.3
 MAX_TP_PCT = 8.0
 MAX_HOLD_BARS = 20
@@ -1939,7 +1967,7 @@ load_trade_params()
 UT_HA_FILE = os.path.join(DATA_DIR, "ut_ha.json")
 
 def load_ut_ha() -> bool:
-    return _load_typed(UT_HA_FILE, {"ut_heikin_ashi": False})["ut_heikin_ashi"]
+    return _load_typed(UT_HA_FILE, {"ut_heikin_ashi": True})["ut_heikin_ashi"]
 
 def save_ut_ha(enabled: bool):
     safe_json_save(UT_HA_FILE, {"ut_heikin_ashi": enabled})
@@ -1976,9 +2004,13 @@ def htf_valid_for(tf: str, htf: str) -> bool:
     """A supported HTF that is strictly longer than the trading timeframe."""
     return htf in HTF_VALID and tf_seconds(htf) > tf_seconds(tf) > 0
 
+_DEFAULT_HTF_BY_TF = {"1h": "4h"}   # used when htf_bias.json does not exist yet
+
 def load_htf_by_tf() -> dict:
     """Per-timeframe HTF overrides ({"1h": "4h"}) from the "by_tf" key of htf_bias.json.
     Entries that are not a supported HTF longer than their timeframe are dropped."""
+    if not os.path.exists(HTF_FILE):
+        return dict(_DEFAULT_HTF_BY_TF)
     raw = safe_json_load(HTF_FILE, {}).get("by_tf")
     out = {}
     if isinstance(raw, dict):
