@@ -181,6 +181,7 @@ def shadow_gate_ok(ticker: str, tf: str, track: str, side: str, bar_time: int, t
     close_trade() arms the real cooldown from)."""
     slot = load_shadow_history().get(ticker, {}).get(tf, {})
     last_exit_same_side = None
+    last_exit_type = None
     for s, recs in slot.items():
         for rec in recs:
             if rec.get("track") != track:
@@ -193,7 +194,10 @@ def shadow_gate_ok(ticker: str, tf: str, track: str, side: str, bar_time: int, t
                 ex = rec.get("exit_bar_ts")
                 if ex is not None and (last_exit_same_side is None or ex > last_exit_same_side):
                     last_exit_same_side = ex
-    if last_exit_same_side is not None and (bar_time - last_exit_same_side) < _cfg.COOLDOWN_BARS * tf_ms:
+                    last_exit_type = rec.get("exit_type")
+    # same rule as close_trade(): a full "sl" exit may carry a longer cooldown
+    if last_exit_same_side is not None and \
+            (bar_time - last_exit_same_side) < _cfg.cooldown_bars_after(last_exit_type or "") * tf_ms:
         return False
     return True
 

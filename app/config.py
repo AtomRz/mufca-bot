@@ -963,6 +963,23 @@ VP_SHOW_HISTOGRAM = _vp_config["show_histogram"]
 VP_HISTOGRAM_SIDE = _vp_config["histogram_side"] if _vp_config["histogram_side"] in VP_HISTOGRAM_SIDES else "right"
 
 COOLDOWN_BARS = 2
+# Bars a track stays blocked after a trade that closed at its ORIGINAL stop (exit
+# label "sl" - not "sl_after_tp1", which banked half the position). Defaults to
+# COOLDOWN_BARS, so nothing changes until it is raised. Why it exists: raw signal
+# history showed re-entries within 5 bars of an SL exit doing worse than other
+# re-entries (20 trades, small sample). tools/cooldown_sl_ab.py replays the CURRENT
+# filter sets with different values: on BTC/ETH 1h+4h (9990 bars, fee 0.10%) no value
+# from 3 to 10 beat the default beyond noise (pooled best +9.7 net on 459 trades,
+# |z| < 1 per pair). Leave it at COOLDOWN_BARS unless a fresh run says otherwise.
+COOLDOWN_AFTER_SL_BARS = COOLDOWN_BARS
+
+
+def cooldown_bars_after(exit_type: str) -> int:
+    """Cooldown (in bars of the trading timeframe) that follows a trade closed
+    with this exit label. Only a full stop-out ("sl") uses COOLDOWN_AFTER_SL_BARS."""
+    return COOLDOWN_AFTER_SL_BARS if exit_type == "sl" else COOLDOWN_BARS
+
+
 MAX_ALLOWED_LEV = 10
 TARGET_RISK_DEP = 5.0
 # 🆕 Minimum R:R to open a trade (used to be a local MIN_RR=1.5 inside

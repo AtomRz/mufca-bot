@@ -760,6 +760,11 @@ def close_trade(state: Dict, exit_price: float, result: str, ticker: str, tf: st
     # "sl_after_tp1" label lets it count as a partial success instead of a loss.
     result_label = "sl_after_tp1" if (result == "sl" and tp1_hit) else result
 
+    # How long this track+side stays blocked: longer after a full stop-out
+    # (config.COOLDOWN_AFTER_SL_BARS), COOLDOWN_BARS otherwise. Read by
+    # cooldown_ok() in check_signals next to last_{track}_{side}_time.
+    state[f"last_{track}_{side}_cd_bars"] = _cfg.cooldown_bars_after(result_label)
+
     closed_trade = {
         "side": side,
         "entry": entry,
@@ -1335,8 +1340,11 @@ async def check_signals(
         except Exception:
             tf_ms = 3600_000  # fallback: assume a 1h timeframe if parse_timeframe isn't available
 
-        def cooldown_ok(last_time):
-            return last_time is None or (bar_time - last_time) >= COOLDOWN_BARS * tf_ms
+        def cooldown_ok(last_time, cd_bars=None):
+            # cd_bars: set by close_trade() (longer after a full SL exit); None
+            # (never closed since start / restored old snapshot) = COOLDOWN_BARS.
+            bars = COOLDOWN_BARS if cd_bars is None else cd_bars
+            return last_time is None or (bar_time - last_time) >= bars * tf_ms
 
         # 🆕 Shadow positions (entries an Entry switch blocked, tracked for
         # outcome only — see shadow.py): replay any still-unfinished ones
@@ -1357,10 +1365,10 @@ async def check_signals(
             except Exception as e:
                 logger.warning(f"[SHADOW] resolve failed for {ticker} {timeframe}: {e}", exc_info=True)
 
-        a_long_cd_ok = cooldown_ok(state.get("last_a_long_time"))
-        a_short_cd_ok = cooldown_ok(state.get("last_a_short_time"))
-        u_long_cd_ok = cooldown_ok(state.get("last_u_long_time"))
-        u_short_cd_ok = cooldown_ok(state.get("last_u_short_time"))
+        a_long_cd_ok = cooldown_ok(state.get("last_a_long_time"), state.get("last_a_long_cd_bars"))
+        a_short_cd_ok = cooldown_ok(state.get("last_a_short_time"), state.get("last_a_short_cd_bars"))
+        u_long_cd_ok = cooldown_ok(state.get("last_u_long_time"), state.get("last_u_long_cd_bars"))
+        u_short_cd_ok = cooldown_ok(state.get("last_u_short_time"), state.get("last_u_short_cd_bars"))
 
         a_in_pos = state["a_in_long"] or state["a_in_short"]
         u_in_pos = state["u_in_long"] or state["u_in_short"]
@@ -2515,7 +2523,10 @@ def backtest_history(
                 # until COOLDOWN_BARS past that point, same as live.
                 exit_idx = base_idx + bars_held
                 if not _trig_tbl:
-                    next_available_idx[track] = exit_idx + _cfg.COOLDOWN_BARS
+                    # a full stop-out ("sl", not sl_after_tp1) may carry a longer
+                    # cooldown - same rule close_trade() applies live
+                    next_available_idx[track] = exit_idx + _cfg.cooldown_bars_after(
+                        "sl" if (sl_hit and not tp1_reached) else "other")
 
                 _ensure_history_slot(history, ticker, tf)
                 # 🆕 FIX BUG-LO008 (backtest side of it): a trade where TP1
@@ -3424,7 +3435,7 @@ def trigger_vol_value(t: Dict, metric: str = "bar") -> Optional[float]:
 
 def replay_filter_set(triggers: List[Dict], flags: Dict[str, bool], tf: str,
                       cooldown: Optional[int] = None, min_vol_ratio: Optional[float] = None,
-                      vol_metric: str = "bar") -> List[Dict]:
+                      vol_metric: str = "bar", cooldown_after_sl: Optional[int] = None) -> List[Dict]:
     """The trades a backtest with `flags` would have taken, rebuilt from a
     trigger table (backtest_history(trigger_table=True) -> stats["trades"]).
     A trigger is taken when it is past the loop's start bar, its track is free
@@ -3436,8 +3447,16 @@ def replay_filter_set(triggers: List[Dict], flags: Dict[str, bool], tf: str,
     that metric (trigger_vol_value) is
     below it is rejected like a failed filter (it does NOT occupy the track, so
     the next trigger can take its place - exactly what the live gate does). A
-    trigger with no ratio (baseline not available) passes. None = gate off."""
+    trigger with no ratio (baseline not available) passes. None = gate off.
+
+    cooldown_after_sl - cooldown after a trade that closed at its original stop
+    (exit_type "sl"). None = config.COOLDOWN_AFTER_SL_BARS when `cooldown` is also
+    None, else the same as `cooldown` (an explicit cooldown sweep stays uniform)."""
     cd = _cfg.COOLDOWN_BARS if cooldown is None else cooldown
+    if cooldown_after_sl is not None:
+        cd_sl = cooldown_after_sl
+    else:
+        cd_sl = _cfg.COOLDOWN_AFTER_SL_BARS if cooldown is None else cd
     start = max(50, _cfg.HURST_WINDOW.get(tf, 100) + 10) if flags.get("hurst") else 50
     enabled = [k for k in FILTER_KEYS if flags.get(k)]
     next_free: Dict[str, int] = {}
@@ -3451,7 +3470,7 @@ def replay_filter_set(triggers: List[Dict], flags: Dict[str, bool], tf: str,
         if min_vol_ratio is not None and not volume_gate.passes(trigger_vol_value(t, vol_metric), min_vol_ratio):
             continue
         taken.append(t)
-        next_free[t["track"]] = t["exit_idx"] + cd
+        next_free[t["track"]] = t["exit_idx"] + (cd_sl if t.get("exit_type") == "sl" else cd)
     return taken
 
 
@@ -4505,6 +4524,8 @@ def make_state() -> Dict:
         # cooldown no longer reads them.
         "last_a_long_time": None,
         "last_a_short_time": None,
+        "last_a_long_cd_bars": None,   # cooldown length armed by the last exit (see close_trade)
+        "last_a_short_cd_bars": None,
         # 🆕 Kimi review #1: at most one open_position attempt per A-track
         # per closed bar, even if it was rejected (see _safe_open_position).
         "last_a_long_attempt_bar": None,
@@ -4517,6 +4538,8 @@ def make_state() -> Dict:
         "last_u_short_bar": None,
         "last_u_long_time": None,
         "last_u_short_time": None,
+        "last_u_long_cd_bars": None,
+        "last_u_short_cd_bars": None,
         "last_bar_time": None,
         "last_processed_bar_time": None,
         "a_active_trade": None,
