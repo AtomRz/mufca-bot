@@ -401,8 +401,12 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       ])
       const ob = data.rsi?.params?.overbought ?? 70
       const os = data.rsi?.params?.oversold ?? 30
-      // zones: red above the overbought line, green below the oversold one (same colours as the MFI levels)
-      const times = [...candles.map((c) => c.time), ...future.map((f) => f.time)]
+      // zones: only where the RSI line itself is inside one - red between the line and the overbought level,
+      // green between the line and the oversold level (same colours as the MFI levels)
+      const fillData = [
+        ...candles.map((c) => (rsiVals.has(c.time) ? { time: c.time, value: rsiVals.get(c.time) } : { time: c.time })),
+        ...future,
+      ]
       const b = rsiBandsRef.current
       if (b) {
         b.ob.applyOptions({
@@ -413,8 +417,8 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
           baseValue: { type: 'price', price: os },
           bottomFillColor1: hexToRgba(C.mfi_oversold, 0.12), bottomFillColor2: hexToRgba(C.mfi_oversold, 0.28),
         })
-        b.ob.setData(times.map((time) => ({ time, value: 100 })))
-        b.os.setData(times.map((time) => ({ time, value: 0 })))
+        b.ob.setData(fillData)
+        b.os.setData(fillData)
       }
       for (const [price, color, style] of [
         [ob, hexToRgba(C.mfi_overbought, 0.7), LineStyle.Dashed],
