@@ -89,6 +89,10 @@ export default {
     'Upper / lower band': 'Верхняя / нижняя граница',
     'Smoothing redraws the newest bars when a new bar closes; switch it off for a version that never changes.':
       'Сглаживание перерисовывает последние бары при закрытии нового бара; выключи его, чтобы линия никогда не менялась.',
+    'RSI below the chart (Wilder, period 14, closed bars). Above 70 is overbought, below 30 is oversold: a description of momentum, not a signal.':
+      'RSI под графиком (Уайлдер, период 14, закрытые бары). Выше 70 — перекупленность, ниже 30 — перепроданность: это описание импульса, а не сигнал.',
+    'Overbought': 'Перекуплен',
+    'Oversold': 'Перепродан',
   },
   ka: {
     'S/R levels': 'S/R დონეები',
@@ -178,5 +182,9 @@ export default {
     'Upper / lower band': 'ზედა / ქვედა საზღვარი',
     'Smoothing redraws the newest bars when a new bar closes; switch it off for a version that never changes.':
       'გასწორება ბოლო ბარებს თავიდან ხატავს ახალი ბარის დახურვისას; გამორთე, რომ ხაზი არასდროს შეიცვალოს.',
+    'RSI below the chart (Wilder, period 14, closed bars). Above 70 is overbought, below 30 is oversold: a description of momentum, not a signal.':
+      'RSI გრაფიკის ქვეშ (უაილდერი, პერიოდი 14, დახურული ბარები). 70-ზე მაღლა — გადაჭარბებული ყიდვა, 30-ზე დაბლა — გადაჭარბებული გაყიდვა: ეს იმპულსის აღწერაა და არა სიგნალი.',
+    'Overbought': 'გადაჭარბებული ყიდვა',
+    'Oversold': 'გადაჭარბებული გაყიდვა',
   },
 }

@@ -318,6 +318,58 @@ def ema_series(close: np.ndarray, period: int) -> np.ndarray:
     return out
 
 
+RSI_PERIOD = 14
+RSI_OVERBOUGHT = 70.0
+RSI_OVERSOLD = 30.0
+
+
+def rsi_series(close: np.ndarray, period: int = RSI_PERIOD) -> np.ndarray:
+    """Wilder's RSI, same as TradingView's ta.rsi: the average gain / loss is seeded with the plain mean of
+    the first `period` changes and then smoothed with alpha = 1/period. The first `period` values are NaN.
+    A flat window (no gains and no losses) reads 50; only gains reads 100."""
+    n = len(close)
+    out = np.full(n, np.nan)
+    if period < 1 or n <= period:
+        return out
+    delta = np.diff(close.astype(float))
+    gain = np.where(delta > 0, delta, 0.0)
+    loss = np.where(delta < 0, -delta, 0.0)
+    avg_g = float(gain[:period].mean())
+    avg_l = float(loss[:period].mean())
+
+    def _val(g: float, lo: float) -> float:
+        if lo == 0.0:
+            return 50.0 if g == 0.0 else 100.0
+        return 100.0 - 100.0 / (1.0 + g / lo)
+
+    out[period] = _val(avg_g, avg_l)
+    for i in range(period, len(delta)):
+        avg_g = (avg_g * (period - 1) + gain[i]) / period
+        avg_l = (avg_l * (period - 1) + loss[i]) / period
+        out[i + 1] = _val(avg_g, avg_l)
+    return out
+
+
+def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = RSI_PERIOD) -> Dict:
+    """RSI of the CLOSED bars for the TA tab's oscillator pane, plus a summary of the latest bar.
+    Informational only (nothing in the signal path reads it)."""
+    r = rsi_series(close, period)
+    points = [{"time": int(ts_s[i]), "value": round(float(r[i]), 2)}
+              for i in range(max(0, show_from), len(close)) if math.isfinite(r[i])]
+    summary = None
+    if len(r) and math.isfinite(r[-1]):
+        v = float(r[-1])
+        summary = {
+            "value": round(v, 1),
+            "zone": "overbought" if v >= RSI_OVERBOUGHT else "oversold" if v <= RSI_OVERSOLD else "neutral",
+        }
+    return {
+        "params": {"period": int(period), "overbought": RSI_OVERBOUGHT, "oversold": RSI_OVERSOLD},
+        "points": points,
+        "summary": summary,
+    }
+
+
 def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int, period: int = 10, mult: float = 3.0) -> Dict:
     """Supertrend of the CLOSED bars for the TA tab: two series (up / down) with null where the other
     side is active so the UI can break the line at a flip, plus a summary of the latest state."""
@@ -698,4 +750,5 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: 
         "nwe": nwe,
         "supertrend": supertrend_json(closed, c_ts, max(0, show_from),
                                       getattr(cfg, "SUPERTREND_PERIOD", 10), getattr(cfg, "SUPERTREND_MULT", 3.0)),
+        "rsi": rsi_json(c_close, c_ts, max(0, show_from)),
     }
