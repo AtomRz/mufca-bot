@@ -91,7 +91,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const rsiChartRef = useRef(null)
   const rsiSeriesRef = useRef(null)
   const rsiLinesRef = useRef([])
-  const rsiMapsRef = useRef({ rsi: new Map(), close: new Map() }) // time -> value, for the crosshair sync
+  const rsiBandsRef = useRef(null) // { ob, os }: the shaded overbought / oversold zones
+  const rsiValRef = useRef(null) // header text: RSI value under the crosshair (or the last one)
+  const rsiMapsRef = useRef({ rsi: new Map(), close: new Map(), last: null }) // time -> value, for the crosshair sync
   const requestIdRef = useRef(0) // ignore stale responses when switching pairs quickly
   const lastLoadRef = useRef(0)
   const lastSelectionRef = useRef(null)
@@ -230,14 +232,26 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W, scaleMargins: { top: 0.06, bottom: 0.06 },
       },
       timeScale: { borderColor: ct.border, timeVisible: intraday, rightOffset: 4 },
-      crosshair: { mode: 0 },
+      crosshair: { mode: 0, horzLine: { labelVisible: false } },
       width: el.clientWidth,
       height: RSI_HEIGHT,
     })
+    const frame = () => ({ priceRange: { minValue: 0, maxValue: 100 } }) // fixed 0..100
+    // axis: only the 30 / 50 / 70 lines carry a label, so nothing collides with the value tag
+    const axisFmt = (v) => ([30, 50, 70].some((x) => Math.abs(v - x) < 0.01) ? v.toFixed(0) : '')
+    const clear = 'rgba(0,0,0,0)'
+    const band = (base, extra) => rsi.addBaselineSeries({
+      baseValue: { type: 'price', price: base },
+      topLineColor: clear, bottomLineColor: clear, lineWidth: 1,
+      topFillColor1: clear, topFillColor2: clear, bottomFillColor1: clear, bottomFillColor2: clear,
+      priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      autoscaleInfoProvider: frame, priceFormat: { type: 'custom', minMove: 0.1, formatter: axisFmt }, ...extra,
+    })
+    rsiBandsRef.current = { ob: band(70), os: band(30) }
     const ser = rsi.addLineSeries({
-      color: RSI_COLOR, lineWidth: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false,
-      priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
-      autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }), // fixed 0..100 frame
+      color: RSI_COLOR, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      priceFormat: { type: 'custom', minMove: 0.1, formatter: axisFmt },
+      autoscaleInfoProvider: frame,
     })
     rsiChartRef.current = rsi
     rsiSeriesRef.current = ser
@@ -257,10 +271,16 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     // crosshair on one chart shows the vertical line on the other
     let lastT = null
+    const showVal = (tm) => {
+      const m = rsiMapsRef.current
+      const v = tm === null ? m.last : m.rsi.get(tm)
+      if (rsiValRef.current) rsiValRef.current.textContent = v === undefined || v === null ? '' : ` ${v.toFixed(1)}`
+    }
     const mirror = (target, targetSeries, map) => (param) => {
       const tm = param?.time ?? null
       if (tm === lastT) return
       lastT = tm
+      showVal(tm)
       if (tm === null || !param.point) { target.clearCrosshairPosition(); return }
       const v = map().get(tm)
       if (v === undefined) { target.clearCrosshairPosition(); return }
@@ -282,6 +302,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       rsiChartRef.current = null
       rsiSeriesRef.current = null
       rsiLinesRef.current = []
+      rsiBandsRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers.rsi])
@@ -345,7 +366,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       s.candle.setData([])
       s.candle.setMarkers([])
       rsiSer?.setData([])
-      rsiMapsRef.current = { rsi: new Map(), close: new Map() }
+      rsiMapsRef.current = { rsi: new Map(), close: new Map(), last: null }
+      rsiBandsRef.current?.ob.setData([])
+      rsiBandsRef.current?.os.setData([])
+      if (rsiValRef.current) rsiValRef.current.textContent = ''
       return
     }
 
@@ -368,7 +392,8 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     // RSI on the same bar index as the candles (whitespace where it has no value: warm-up, forming bar, future)
     const rsiVals = new Map((data.rsi?.points || []).map((p) => [p.time, p.value]))
-    rsiMapsRef.current = { rsi: rsiVals, close: new Map(candles.map((c) => [c.time, c.close])) }
+    rsiMapsRef.current = { rsi: rsiVals, close: new Map(candles.map((c) => [c.time, c.close])), last: data.rsi?.summary?.value ?? null }
+    if (rsiValRef.current) rsiValRef.current.textContent = data.rsi?.summary ? ` ${data.rsi.summary.value.toFixed(1)}` : ''
     if (rsiSer) {
       rsiSer.setData([
         ...candles.map((c) => (rsiVals.has(c.time) ? { time: c.time, value: rsiVals.get(c.time) } : { time: c.time })),
@@ -376,12 +401,27 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       ])
       const ob = data.rsi?.params?.overbought ?? 70
       const os = data.rsi?.params?.oversold ?? 30
+      // zones: red above the overbought line, green below the oversold one (same colours as the MFI levels)
+      const times = [...candles.map((c) => c.time), ...future.map((f) => f.time)]
+      const b = rsiBandsRef.current
+      if (b) {
+        b.ob.applyOptions({
+          baseValue: { type: 'price', price: ob },
+          topFillColor1: hexToRgba(C.mfi_overbought, 0.28), topFillColor2: hexToRgba(C.mfi_overbought, 0.12),
+        })
+        b.os.applyOptions({
+          baseValue: { type: 'price', price: os },
+          bottomFillColor1: hexToRgba(C.mfi_oversold, 0.12), bottomFillColor2: hexToRgba(C.mfi_oversold, 0.28),
+        })
+        b.ob.setData(times.map((time) => ({ time, value: 100 })))
+        b.os.setData(times.map((time) => ({ time, value: 0 })))
+      }
       for (const [price, color, style] of [
-        [ob, hexToRgba(C.mfi_overbought, 0.6), LineStyle.Dashed],
-        [os, hexToRgba(C.mfi_oversold, 0.6), LineStyle.Dashed],
+        [ob, hexToRgba(C.mfi_overbought, 0.7), LineStyle.Dashed],
+        [os, hexToRgba(C.mfi_oversold, 0.7), LineStyle.Dashed],
         [50, hexToRgba(NEUTRAL_MARK, 0.5), LineStyle.Dotted],
       ]) {
-        rsiLinesRef.current.push(rsiSer.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: false, title: '' }))
+        rsiLinesRef.current.push(rsiSer.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: '' }))
       }
     }
 
@@ -622,7 +662,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         {layers.rsi && (
           <div style={{ marginTop: 4, borderTop: '1px solid var(--border)', position: 'relative' }}>
             <span style={{ position: 'absolute', top: 4, left: 8, zIndex: 3, fontSize: 11, color: RSI_COLOR, pointerEvents: 'none' }}>
-              RSI {data?.rsi?.params?.period ?? 14}
+              RSI {data?.rsi?.params?.period ?? 14}<span ref={rsiValRef} />
             </span>
             <div ref={rsiElRef} style={{ width: '100%' }} />
           </div>
