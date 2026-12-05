@@ -17,6 +17,9 @@ const TF_KEY = 'mufca.ta.tf'
 const TFS = ['4h', '1d', '1w']
 const EMA_COLORS = { ema50: '#f5a524', ema200: '#4f8cff' } // readable on both the dark and the light chart
 const NEUTRAL_MARK = '#8b93a1'
+const RSI_COLOR = '#8b5cf6' // violet: readable on both the dark and the light chart, distinct from EMA / Supertrend
+const RSI_HEIGHT = 150 // px; lightweight-charts v4 has no panes, so the RSI is a second chart under the candles
+const PRICE_SCALE_MIN_W = 72 // both charts reserve the same width on the right so their plot areas line up
 // 1px lines: the plain Dashed pattern (2px on / 2px off) reads as dots at that width, so 'dashed' is the long one
 const NWE_LINE_STYLES = { dashed: LineStyle.LargeDashed, dotted: LineStyle.Dotted, solid: LineStyle.Solid }
 const CP_SHORT = { pin_bar: 'PIN', engulfing: 'ENG', inside_bar: 'IN' }
@@ -33,6 +36,23 @@ function fmtPct(v, digits = 2) {
 function fmtDate(sec, intraday = false) {
   const iso = new Date(sec * 1000).toISOString() // UTC, matches the exchange's candles
   return intraday ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso.slice(0, 10)
+}
+
+// Empty (whitespace) bar times after the last candle, as far as the longest projection line reaches.
+// lightweight-charts has no calendar axis: the time scale is the union of the bars' timestamps, so a
+// two-point projection line would add ONE bar without these. The RSI chart needs the same bars to stay aligned.
+function futureBarTimes(data) {
+  const candles = data.candles
+  const lastTime = candles[candles.length - 1].time
+  const maxProjTime = (data.lines || []).reduce((m, ln) => Math.max(m, ln.projection?.time || 0), lastTime)
+  const stepS = data.bar_seconds || DAY_S
+  const out = []
+  for (let tm = lastTime + stepS; tm <= maxProjTime; tm += stepS) out.push(tm)
+  return out
+}
+
+function sameRange(a, b) {
+  return !!a && !!b && Math.abs(a.from - b.from) < 1e-6 && Math.abs(a.to - b.to) < 1e-6
 }
 
 export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange }) {
@@ -54,7 +74,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const [error, setError] = useState(null)
   const [showSR, setShowSR] = useState(false)
   const [layers, setLayers] = useState(() => {
-    const def = { ema50: true, ema200: true, candles: true, nwe: false, nweSmooth: true, supertrend: true }
+    const def = { ema50: true, ema200: true, candles: true, nwe: false, nweSmooth: true, supertrend: true, rsi: true }
     try { return { ...def, ...(JSON.parse(localStorage.getItem(LAYERS_KEY) || '{}') || {}) } } catch (_) { return def }
   })
   const toggleLayer = (k) => setLayers((prev) => {
@@ -67,6 +87,11 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const ohlcRef = useRef(null) // hovered-candle O/H/L/C box
   const chartRef = useRef(null)
   const seriesRef = useRef({ candle: null, extras: [], priceLines: [] })
+  const rsiElRef = useRef(null)
+  const rsiChartRef = useRef(null)
+  const rsiSeriesRef = useRef(null)
+  const rsiLinesRef = useRef([])
+  const rsiMapsRef = useRef({ rsi: new Map(), close: new Map() }) // time -> value, for the crosshair sync
   const requestIdRef = useRef(0) // ignore stale responses when switching pairs quickly
   const lastLoadRef = useRef(0)
   const lastSelectionRef = useRef(null)
@@ -142,7 +167,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         fontSize: 11,
       },
       grid: { vertLines: { color: ct.grid }, horzLines: { color: ct.grid } },
-      rightPriceScale: { borderColor: ct.border },
+      rightPriceScale: { borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W },
       timeScale: { borderColor: ct.border, timeVisible: false, rightOffset: 4 },
       crosshair: { mode: 0 },
       height: 520,
@@ -187,6 +212,80 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // RSI strip: a second chart under the candles, kept in step with the main one (range + crosshair)
+  useEffect(() => {
+    const main = chartRef.current
+    const el = rsiElRef.current
+    if (!layers.rsi || !main || !el) return undefined
+    const ct = CHART_THEME[themeRef.current] || CHART_THEME.dark
+    const rsi = createChart(el, {
+      layout: {
+        background: { type: ColorType.Solid, color: 'transparent' },
+        textColor: ct.text,
+        fontFamily: "'IBM Plex Mono', monospace",
+        fontSize: 11,
+      },
+      grid: { vertLines: { color: ct.grid }, horzLines: { color: ct.grid } },
+      rightPriceScale: {
+        borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W, scaleMargins: { top: 0.06, bottom: 0.06 },
+      },
+      timeScale: { borderColor: ct.border, timeVisible: intraday, rightOffset: 4 },
+      crosshair: { mode: 0 },
+      width: el.clientWidth,
+      height: RSI_HEIGHT,
+    })
+    const ser = rsi.addLineSeries({
+      color: RSI_COLOR, lineWidth: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false,
+      priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+      autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }), // fixed 0..100 frame
+    })
+    rsiChartRef.current = rsi
+    rsiSeriesRef.current = ser
+
+    const cur = main.timeScale().getVisibleLogicalRange()
+    if (cur) rsi.timeScale().setVisibleLogicalRange(cur)
+
+    // pan / zoom either chart, the other follows (equal ranges are skipped, so no ping-pong)
+    const follow = (from, to) => (range) => {
+      if (!range || sameRange(range, to.timeScale().getVisibleLogicalRange())) return
+      to.timeScale().setVisibleLogicalRange(range)
+    }
+    const mainToRsi = follow(main, rsi)
+    const rsiToMain = follow(rsi, main)
+    main.timeScale().subscribeVisibleLogicalRangeChange(mainToRsi)
+    rsi.timeScale().subscribeVisibleLogicalRangeChange(rsiToMain)
+
+    // crosshair on one chart shows the vertical line on the other
+    let lastT = null
+    const mirror = (target, targetSeries, map) => (param) => {
+      const tm = param?.time ?? null
+      if (tm === lastT) return
+      lastT = tm
+      if (tm === null || !param.point) { target.clearCrosshairPosition(); return }
+      const v = map().get(tm)
+      if (v === undefined) { target.clearCrosshairPosition(); return }
+      target.setCrosshairPosition(v, tm, targetSeries())
+    }
+    const onMain = mirror(rsi, () => ser, () => rsiMapsRef.current.rsi)
+    const onRsi = mirror(main, () => seriesRef.current.candle, () => rsiMapsRef.current.close)
+    main.subscribeCrosshairMove(onMain)
+    rsi.subscribeCrosshairMove(onRsi)
+
+    const onResize = () => { if (el) rsi.applyOptions({ width: el.clientWidth }) }
+    window.addEventListener('resize', onResize)
+
+    return () => {
+      window.removeEventListener('resize', onResize)
+      try { main.timeScale().unsubscribeVisibleLogicalRangeChange(mainToRsi) } catch (_) { /* main already gone */ }
+      try { main.unsubscribeCrosshairMove(onMain) } catch (_) { /* main already gone */ }
+      rsi.remove()
+      rsiChartRef.current = null
+      rsiSeriesRef.current = null
+      rsiLinesRef.current = []
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layers.rsi])
+
   // the user's horizontal lines (shared with the main chart; stored per pair)
   const ul = useUserLines({ ticker, containerRef, chartRef, seriesRef, lastEvent, defaultColor: C.user_line })
   const lastClose = data?.symbol === ticker && data?.candles?.length ? data.candles[data.candles.length - 1].close : null
@@ -201,12 +300,24 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       rightPriceScale: { borderColor: CT.border },
       timeScale: { borderColor: CT.border },
     })
+    rsiChartRef.current?.applyOptions({
+      layout: { textColor: CT.text },
+      grid: { vertLines: { color: CT.grid }, horzLines: { color: CT.grid } },
+      rightPriceScale: { borderColor: CT.border },
+      timeScale: { borderColor: CT.border },
+    })
   }, [CT])
 
   // 4h bars need the hour on the axis and in the crosshair label; 1d / 1w are dates only
   useEffect(() => {
     chartRef.current?.applyOptions({ timeScale: { timeVisible: intraday } })
+    rsiChartRef.current?.applyOptions({ timeScale: { timeVisible: intraday } })
   }, [intraday])
+
+  // the RSI strip carries the time axis, so the main chart drops its own
+  useEffect(() => {
+    chartRef.current?.applyOptions({ timeScale: { visible: !layers.rsi } })
+  }, [layers.rsi])
 
   // draw candles + lines + touch markers + optional S/R whenever data / colours / theme / switch change
   useEffect(() => {
@@ -222,6 +333,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     s.extras = []
     s.priceLines.forEach((l) => { try { s.candle.removePriceLine(l) } catch (_) { /* already gone */ } })
     s.priceLines = []
+    const rsiSer = rsiSeriesRef.current
+    rsiLinesRef.current.forEach((l) => { try { rsiSer?.removePriceLine(l) } catch (_) { /* already gone */ } })
+    rsiLinesRef.current = []
 
     s.candle.applyOptions({
       upColor: C.candle_up, downColor: C.candle_down, wickUpColor: C.candle_up, wickDownColor: C.candle_down,
@@ -230,19 +344,13 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     if (!data || data.symbol !== ticker || !data.candles?.length) {
       s.candle.setData([])
       s.candle.setMarkers([])
+      rsiSer?.setData([])
+      rsiMapsRef.current = { rsi: new Map(), close: new Map() }
       return
     }
 
     const candles = data.candles
-    const lastTime = candles[candles.length - 1].time
-    const maxProjTime = (data.lines || []).reduce((m, ln) => Math.max(m, ln.projection?.time || 0), lastTime)
-
-    // lightweight-charts has no calendar axis: the time scale is the union of the bars' timestamps, so a
-    // two-point projection line would add ONE bar. Empty (whitespace) future days under the candle series
-    // give the projection its real length.
-    const stepS = data.bar_seconds || DAY_S
-    const future = []
-    for (let tm = lastTime + stepS; tm <= maxProjTime; tm += stepS) future.push({ time: tm })
+    const future = futureBarTimes(data).map((time) => ({ time }))
 
     s.candle.setData([
       ...candles.map((c) => {
@@ -257,6 +365,25 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     const markers = []
     const candleTimes = new Set(candles.map((c) => c.time))
+
+    // RSI on the same bar index as the candles (whitespace where it has no value: warm-up, forming bar, future)
+    const rsiVals = new Map((data.rsi?.points || []).map((p) => [p.time, p.value]))
+    rsiMapsRef.current = { rsi: rsiVals, close: new Map(candles.map((c) => [c.time, c.close])) }
+    if (rsiSer) {
+      rsiSer.setData([
+        ...candles.map((c) => (rsiVals.has(c.time) ? { time: c.time, value: rsiVals.get(c.time) } : { time: c.time })),
+        ...future,
+      ])
+      const ob = data.rsi?.params?.overbought ?? 70
+      const os = data.rsi?.params?.oversold ?? 30
+      for (const [price, color, style] of [
+        [ob, hexToRgba(C.mfi_overbought, 0.6), LineStyle.Dashed],
+        [os, hexToRgba(C.mfi_oversold, 0.6), LineStyle.Dashed],
+        [50, hexToRgba(NEUTRAL_MARK, 0.5), LineStyle.Dotted],
+      ]) {
+        rsiLinesRef.current.push(rsiSer.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: false, title: '' }))
+      }
+    }
 
     for (const ln of data.lines || []) {
       const color = ln.side === 'resistance' ? C.resistance : C.support
@@ -461,6 +588,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
           <button className={layers.ema200 ? 'active' : ''} onClick={() => toggleLayer('ema200')}>EMA 200</button>
           <button className={layers.candles ? 'active' : ''} onClick={() => toggleLayer('candles')}>{t('Candle patterns')}</button>
           <button className={layers.supertrend ? 'active' : ''} onClick={() => toggleLayer('supertrend')}>Supertrend</button>
+          <button className={layers.rsi ? 'active' : ''} onClick={() => toggleLayer('rsi')}
+            title={t('RSI below the chart (Wilder, period 14, closed bars). Above 70 is overbought, below 30 is oversold: a description of momentum, not a signal.')}>
+            RSI
+          </button>
         </div>
         <div className="seg">
           <button className={layers.nwe ? 'active' : ''} onClick={() => toggleLayer('nwe')}>{t('NW Envelope')}</button>
@@ -488,6 +619,14 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       <div className="chart-wrap panel" style={{ padding: 8 }}>
         <div ref={containerRef} style={{ width: '100%' }} />
         <div ref={ohlcRef} className="ohlc-box" style={{ display: 'none' }} />
+        {layers.rsi && (
+          <div style={{ marginTop: 4, borderTop: '1px solid var(--border)', position: 'relative' }}>
+            <span style={{ position: 'absolute', top: 4, left: 8, zIndex: 3, fontSize: 11, color: RSI_COLOR, pointerEvents: 'none' }}>
+              RSI {data?.rsi?.params?.period ?? 14}
+            </span>
+            <div ref={rsiElRef} style={{ width: '100%' }} />
+          </div>
+        )}
       </div>
 
       <div className="chart-legend">
@@ -499,6 +638,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         {layers.ema200 && <span><span className="legend-dot" style={{ background: EMA_COLORS.ema200 }} />EMA 200</span>}
         {layers.supertrend && data?.supertrend && (
           <span><span className="legend-dot" style={{ background: C.supertrend_up }} /><span className="legend-dot" style={{ background: C.supertrend_down, marginLeft: -2 }} />Supertrend</span>
+        )}
+        {layers.rsi && data?.rsi?.points?.length > 0 && (
+          <span><span className="legend-dot" style={{ background: RSI_COLOR }} />RSI {data.rsi.params.period}</span>
         )}
         {layers.nwe && data?.nwe && (
           <span>
@@ -652,6 +794,17 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                   </span>
                   <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
                     {fmtPrice(data.supertrend.summary.value)} ({fmtPct(data.supertrend.summary.dist_pct)}) · {t('flipped {n} bars ago', { n: data.supertrend.summary.bars_since_flip })}
+                  </span>
+                </span>
+              </div>
+            )}
+            {data?.symbol === ticker && data?.rsi?.summary && (
+              <div className="row">
+                <span className="row-label" style={{ color: RSI_COLOR }}>RSI ({data.rsi.params.period})</span>
+                <span className="row-value">
+                  {data.rsi.summary.value.toFixed(1)}
+                  <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
+                    {data.rsi.summary.zone === 'overbought' ? t('Overbought') : data.rsi.summary.zone === 'oversold' ? t('Oversold') : t('Neutral')}
                   </span>
                 </span>
               </div>
