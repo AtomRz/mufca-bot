@@ -562,6 +562,18 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     // stacked under each other
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.66, bottom: 0 } })
 
+    // zone fills: only where the MFI line is beyond the threshold (red above OB, green below OS);
+    // baseline series on the MFI scale, added before the line so it stays on top
+    const mfiZone = (price) => chart.addBaselineSeries({
+      baseValue: { type: 'price', price },
+      topLineColor: 'rgba(0,0,0,0)', bottomLineColor: 'rgba(0,0,0,0)', lineWidth: 1,
+      topFillColor1: 'rgba(0,0,0,0)', topFillColor2: 'rgba(0,0,0,0)',
+      bottomFillColor1: 'rgba(0,0,0,0)', bottomFillColor2: 'rgba(0,0,0,0)',
+      priceScaleId: 'mfi', priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    })
+    const mfiOb = mfiZone(80)
+    const mfiOs = mfiZone(20)
+
     const mfi = chart.addLineSeries({
       color: C.mfi_line,
       lineWidth: 1.5,
@@ -571,7 +583,7 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
     })
     mfi.priceScale().applyOptions({ scaleMargins: { top: 0.66, bottom: 0 }, visible: true })
 
-    seriesRef.current = { candle, framaMid, framaUpper, framaLower, bbUpper, bbLower, volume, mfi, srLines: [], srZones: [], tradeLines: [], mfiLines: [], vpZone: null, vpLine: null, dsZones: [], smcLines: [], smcZones: [] }
+    seriesRef.current = { candle, framaMid, framaUpper, framaLower, bbUpper, bbLower, volume, mfi, mfiOb, mfiOs, srLines: [], srZones: [], tradeLines: [], mfiLines: [], vpZone: null, vpLine: null, dsZones: [], smcLines: [], smcZones: [] }
 
     const handleResize = () => {
       if (containerRef.current) chart.applyOptions({ width: containerRef.current.clientWidth })
@@ -705,6 +717,20 @@ export default function ChartPanel({ pairs, timeframes, lastEvent, colors, ticke
       })),
     )
     s.mfi.setData(toLineData(times, data.mfi))
+    s.mfiOb.setData(toLineData(times, data.mfi))
+    s.mfiOs.setData(toLineData(times, data.mfi))
+    if (data.mfi_overbought != null) {
+      s.mfiOb.applyOptions({
+        baseValue: { type: 'price', price: data.mfi_overbought },
+        topFillColor1: hexToRgba(C.mfi_overbought, 0.28), topFillColor2: hexToRgba(C.mfi_overbought, 0.12),
+      })
+    }
+    if (data.mfi_oversold != null) {
+      s.mfiOs.applyOptions({
+        baseValue: { type: 'price', price: data.mfi_oversold },
+        bottomFillColor1: hexToRgba(C.mfi_oversold, 0.12), bottomFillColor2: hexToRgba(C.mfi_oversold, 0.28),
+      })
+    }
 
     s.mfiLines?.forEach((line) => {
       try { s.mfi.removePriceLine(line) } catch (_) {}
