@@ -374,9 +374,12 @@ def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = 
 FUNDING_SMOOTH = 5           # EMA span (in bars) of the smoothed funding line
 FUNDING_EXTREME_SIGMA = 2.0  # "elevated / depressed" = beyond mean +/- this many standard deviations of the shown window
 FUNDING_MIN_POINTS = 10      # fewer bars than this: no thresholds (a standard deviation of a handful of points means nothing)
-FUNDING_FETCH_LIMIT = 1000   # settlements requested from the exchange (8h interval: about 330 days)
+FUNDING_PAGE = 100           # settlements per request: Gate's /futures/{settle}/funding_rate returns 100 by default and
+                             # a larger `limit` did not give more (the strip only reached back ~33 days), so we page backwards
+FUNDING_MAX_PAGES = 12       # first load: up to 12 pages = ~1200 settlements (8h interval: about 400 days)
 FUNDING_TTL_S = 900          # settlements change every 1-8h, so the TA refreshes (every minute) reuse the last fetch
 _FUNDING_CACHE: Dict[str, Tuple[float, List[Tuple[int, float]]]] = {}
+_FUNDING_LOCKS: Dict[str, "asyncio.Lock"] = {}
 
 
 def bucket_funding(settlements: List[Tuple[int, float]], c_ts: np.ndarray, bar_s: int) -> Dict[int, float]:
@@ -446,37 +449,69 @@ def funding_json(settlements: List[Tuple[int, float]], ts_s: np.ndarray, show_fr
     }
 
 
-async def fetch_funding_history(exchange, symbol: str) -> List[Tuple[int, float]]:
-    """Funding settlements of the USDT perpetual for `symbol` as [(unix seconds, rate as a fraction)] ascending,
-    cached for FUNDING_TTL_S. Any failure returns [] (the strip is optional: the rest of the TA tab must not break).
-    A failed fetch is cached too, for a short time, so a broken endpoint is not hammered once a minute."""
-    import asyncio
-    import time
-
-    now = time.time()
-    hit = _FUNDING_CACHE.get(symbol)
-    if hit is not None and now - hit[0] < FUNDING_TTL_S:
-        return hit[1]
-    from derivatives import _to_swap_symbol  # lazy: keeps this module importable without the exchange stack
-    rows: List[Tuple[int, float]] = []
-    ok = True
-    try:
-        raw = await asyncio.to_thread(
-            exchange.fetch_funding_rate_history, _to_swap_symbol(symbol), None, FUNDING_FETCH_LIMIT)
-        for r in raw or []:
+def pull_funding_pages(fetch, have: Dict[int, float], max_pages: int, page_size: int = FUNDING_PAGE) -> int:
+    """Pages BACKWARDS through the exchange's funding history and merges it into `have` ({unix seconds: rate}).
+    `fetch(limit, until_ms)` returns one page as ccxt funding-rate-history rows (until_ms=None = the newest page).
+    Stops on an empty page, a page with nothing new (the start of the history) or after `max_pages`.
+    Returns the number of settlements added. Exceptions from `fetch` propagate: whatever was merged before stays in `have`."""
+    added = 0
+    until_ms: Optional[int] = None
+    for _ in range(max(1, max_pages)):
+        page = fetch(page_size, until_ms) or []
+        fresh = 0
+        oldest_ms: Optional[int] = None
+        for r in page:
             ts, rate = r.get("timestamp"), r.get("fundingRate")
             if ts is None or rate is None:
                 continue
-            rows.append((int(ts) // 1000, float(rate)))
-        rows.sort()
-    except Exception as e:  # noqa: BLE001 - optional layer, never fatal
-        ok = False
-        logger.warning(f"[TA] funding history unavailable for {symbol}: {e}")
-    if len(_FUNDING_CACHE) >= 32:
-        _FUNDING_CACHE.pop(next(iter(_FUNDING_CACHE)))
-    # a failure is remembered for ~1 minute only (the timestamp is back-dated so the TTL ends sooner)
-    _FUNDING_CACHE[symbol] = (now if ok else now - FUNDING_TTL_S + 60, rows)
-    return rows
+            ts = int(ts)
+            oldest_ms = ts if oldest_ms is None else min(oldest_ms, ts)
+            if ts // 1000 not in have:
+                have[ts // 1000] = float(rate)
+                fresh += 1
+        added += fresh
+        if fresh == 0 or oldest_ms is None:
+            break
+        until_ms = oldest_ms - 1
+    return added
+
+
+async def fetch_funding_history(exchange, symbol: str) -> List[Tuple[int, float]]:
+    """Funding settlements of the USDT perpetual for `symbol` as [(unix seconds, rate as a fraction)] ascending.
+    The first call pages back up to FUNDING_MAX_PAGES x FUNDING_PAGE settlements; later calls (after FUNDING_TTL_S)
+    only fetch the newest page and merge it. Any failure returns what is already known ([] at worst): the strip is
+    optional and must not break the rest of the TA tab. After a failure the next try comes in ~1 minute, so a broken
+    endpoint is not hammered on every refresh."""
+    import asyncio
+    import time
+
+    lock = _FUNDING_LOCKS.setdefault(symbol, asyncio.Lock())
+    async with lock:  # two tabs / timeframes asking at once share one (expensive) first load
+        now = time.time()
+        hit = _FUNDING_CACHE.get(symbol)
+        if hit is not None and now - hit[0] < FUNDING_TTL_S:
+            return hit[1]
+        from derivatives import _to_swap_symbol  # lazy: keeps this module importable without the exchange stack
+        swap = _to_swap_symbol(symbol)
+        have: Dict[int, float] = {t: r for t, r in (hit[1] if hit else [])}
+        first_load = hit is None or not hit[1]
+
+        def fetch(limit: int, until_ms: Optional[int]):
+            params = {} if until_ms is None else {"until": until_ms}
+            return exchange.fetch_funding_rate_history(swap, None, limit, params)
+
+        ok = True
+        try:
+            await asyncio.to_thread(pull_funding_pages, fetch, have, FUNDING_MAX_PAGES if first_load else 1)
+        except Exception as e:  # noqa: BLE001 - optional layer, never fatal
+            ok = False
+            logger.warning(f"[TA] funding history unavailable for {symbol}: {e}")
+        rows = sorted(have.items())
+        if len(_FUNDING_CACHE) >= 32:
+            _FUNDING_CACHE.pop(next(iter(_FUNDING_CACHE)))
+        # a failure is remembered for ~1 minute only (the timestamp is back-dated so the TTL ends sooner)
+        _FUNDING_CACHE[symbol] = (now if ok else now - FUNDING_TTL_S + 60, rows)
+        return rows
 
 
 def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int, period: int = 10, mult: float = 3.0) -> Dict:
