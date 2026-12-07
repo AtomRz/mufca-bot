@@ -100,7 +100,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const fundChartRef = useRef(null)
   const fundBarsRef = useRef(null) // histogram: summed funding per bar
   const fundLineRef = useRef(null) // its EMA
-  const fundLinesRef = useRef([]) // zero / mean +/- sigma price lines
+  const fundLinesRef = useRef([]) // zero / 'depressed' price lines
   const fundValRef = useRef(null) // header text: funding under the crosshair (or the last one)
   const fundMapsRef = useRef({ val: new Map(), close: new Map(), last: null })
   const requestIdRef = useRef(0) // ignore stale responses when switching pairs quickly
@@ -541,14 +541,13 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     fundMapsRef.current = { val: fundVals, close: new Map(candles.map((c) => [c.time, c.close])), last: fd?.summary?.value ?? null }
     if (fundValRef.current) fundValRef.current.textContent = fd?.summary ? ` ${fd.summary.value > 0 ? '+' : ''}${fd.summary.value.toFixed(4)}%` : ''
     if (fundBars && fundLine) {
-      const hi = fd?.params?.high
       const lo = fd?.params?.low
-      // bars beyond mean +/- sigma are solid, the rest faded; green above zero, red below
+      // bars in the lowest part of the pair's history are solid, the rest faded; green above zero, red below
       fundBars.setData([
         ...candles.map((c) => {
           const v = fundVals.get(c.time)
           if (v === undefined) return { time: c.time }
-          const extreme = (hi != null && v >= hi) || (lo != null && v <= lo)
+          const extreme = lo != null && v <= lo
           return { time: c.time, value: v, color: hexToRgba(v >= 0 ? C.candle_up : C.candle_down, extreme ? 0.95 : 0.45) }
         }),
         ...future,
@@ -561,7 +560,6 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       if (fd) {
         for (const [price, color, style] of [
           [0, hexToRgba(NEUTRAL_MARK, 0.5), LineStyle.Dotted],
-          ...(hi != null ? [[hi, hexToRgba(NEUTRAL_MARK, 0.7), LineStyle.Dashed]] : []),
           ...(lo != null ? [[lo, hexToRgba(NEUTRAL_MARK, 0.7), LineStyle.Dashed]] : []),
         ]) {
           fundLinesRef.current.push(fundLine.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: false, title: '' }))
@@ -777,7 +775,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
             RSI
           </button>
           <button className={layers.funding ? 'active' : ''} onClick={() => toggleLayer('funding')}
-            title={t('Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars are beyond mean ± 2σ of the shown window: a description of how crowded one side is, not a signal.')}>
+            title={t('Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars and the dashed line mark the lowest 5% of the stored history of this pair (shorts paying longs); there is no upper line because on Gate the rate stays at or below its +0.01% baseline: a description of how crowded one side is, not a signal.')}>
             {t('Funding')}
           </button>
         </div>
@@ -1019,7 +1017,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                 <span className="row-value">
                   {data.funding.summary.value > 0 ? '+' : ''}{data.funding.summary.value.toFixed(4)}%
                   <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
-                    {data.funding.summary.zone === 'high' ? t('Elevated') : data.funding.summary.zone === 'low' ? t('Depressed') : t('Within the usual range')}
+                    {data.funding.summary.zone === 'low' ? t('Depressed') : t('Within the usual range')}
+                    {data.funding.summary.rank != null && (
+                      <> · {t('lower than {pct}% of {n} bars', { pct: Math.round((1 - data.funding.summary.rank) * 100), n: data.funding.params.bars })}</>
+                    )}
                     {' · '}{t('smoothed')} {data.funding.summary.smooth > 0 ? '+' : ''}{data.funding.summary.smooth.toFixed(4)}%
                   </span>
                 </span>
