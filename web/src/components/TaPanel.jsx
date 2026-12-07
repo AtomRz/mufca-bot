@@ -19,6 +19,8 @@ const EMA_COLORS = { ema50: '#f5a524', ema200: '#4f8cff' } // readable on both t
 const NEUTRAL_MARK = '#8b93a1'
 const RSI_COLOR = '#8b5cf6' // violet: readable on both the dark and the light chart, distinct from EMA / Supertrend
 const RSI_HEIGHT = 150 // px; lightweight-charts v4 has no panes, so the RSI is a second chart under the candles
+const FUNDING_COLOR = '#14b8a6' // teal: readable on both themes, distinct from RSI (violet) / EMA 50 (amber) / EMA 200 (blue)
+const FUNDING_HEIGHT = 120 // px; a third chart under the RSI, same reason as the RSI strip (no panes in lightweight-charts v4)
 const PRICE_SCALE_MIN_W = 72 // both charts reserve the same width on the right so their plot areas line up
 // 1px lines: the plain Dashed pattern (2px on / 2px off) reads as dots at that width, so 'dashed' is the long one
 const NWE_LINE_STYLES = { dashed: LineStyle.LargeDashed, dotted: LineStyle.Dotted, solid: LineStyle.Solid }
@@ -74,7 +76,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const [error, setError] = useState(null)
   const [showSR, setShowSR] = useState(false)
   const [layers, setLayers] = useState(() => {
-    const def = { ema50: true, ema200: true, candles: true, nwe: false, nweSmooth: true, supertrend: true, rsi: true }
+    const def = { ema50: true, ema200: true, candles: true, nwe: false, nweSmooth: true, supertrend: true, rsi: true, funding: true }
     try { return { ...def, ...(JSON.parse(localStorage.getItem(LAYERS_KEY) || '{}') || {}) } } catch (_) { return def }
   })
   const toggleLayer = (k) => setLayers((prev) => {
@@ -94,6 +96,13 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const rsiBandsRef = useRef(null) // { ob, os }: the shaded overbought / oversold zones
   const rsiValRef = useRef(null) // header text: RSI value under the crosshair (or the last one)
   const rsiMapsRef = useRef({ rsi: new Map(), close: new Map(), last: null }) // time -> value, for the crosshair sync
+  const fundElRef = useRef(null)
+  const fundChartRef = useRef(null)
+  const fundBarsRef = useRef(null) // histogram: summed funding per bar
+  const fundLineRef = useRef(null) // its EMA
+  const fundLinesRef = useRef([]) // zero / mean +/- sigma price lines
+  const fundValRef = useRef(null) // header text: funding under the crosshair (or the last one)
+  const fundMapsRef = useRef({ val: new Map(), close: new Map(), last: null })
   const requestIdRef = useRef(0) // ignore stale responses when switching pairs quickly
   const lastLoadRef = useRef(0)
   const lastSelectionRef = useRef(null)
@@ -307,6 +316,89 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers.rsi])
 
+  // Funding strip: a third chart under the RSI, kept in step with the main one (range + crosshair)
+  useEffect(() => {
+    const main = chartRef.current
+    const el = fundElRef.current
+    if (!layers.funding || !main || !el) return undefined
+    const ct = CHART_THEME[themeRef.current] || CHART_THEME.dark
+    const fchart = createChart(el, {
+      layout: {
+        background: { type: ColorType.Solid, color: 'transparent' },
+        textColor: ct.text,
+        fontFamily: "'IBM Plex Mono', monospace",
+        fontSize: 11,
+      },
+      grid: { vertLines: { color: ct.grid }, horzLines: { color: ct.grid } },
+      rightPriceScale: {
+        borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W, scaleMargins: { top: 0.1, bottom: 0.1 },
+      },
+      timeScale: { borderColor: ct.border, timeVisible: intraday, rightOffset: 4 },
+      crosshair: { mode: 0, horzLine: { labelVisible: false } },
+      width: el.clientWidth,
+      height: FUNDING_HEIGHT,
+    })
+    const fmt = { type: 'custom', minMove: 0.0001, formatter: (v) => `${v.toFixed(3)}%` }
+    const bars = fchart.addHistogramSeries({
+      priceLineVisible: false, lastValueVisible: false, priceFormat: fmt,
+    })
+    const line = fchart.addLineSeries({
+      color: FUNDING_COLOR, lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false, priceFormat: fmt,
+    })
+    fundChartRef.current = fchart
+    fundBarsRef.current = bars
+    fundLineRef.current = line
+
+    const cur = main.timeScale().getVisibleLogicalRange()
+    if (cur) fchart.timeScale().setVisibleLogicalRange(cur)
+
+    const follow = (from, to) => (range) => {
+      if (!range || sameRange(range, to.timeScale().getVisibleLogicalRange())) return
+      to.timeScale().setVisibleLogicalRange(range)
+    }
+    const mainToFund = follow(main, fchart)
+    const fundToMain = follow(fchart, main)
+    main.timeScale().subscribeVisibleLogicalRangeChange(mainToFund)
+    fchart.timeScale().subscribeVisibleLogicalRangeChange(fundToMain)
+
+    let lastT = null
+    const showVal = (tm) => {
+      const m = fundMapsRef.current
+      const v = tm === null ? m.last : m.val.get(tm)
+      if (fundValRef.current) fundValRef.current.textContent = v === undefined || v === null ? '' : ` ${v > 0 ? '+' : ''}${v.toFixed(4)}%`
+    }
+    const mirror = (target, targetSeries, map) => (param) => {
+      const tm = param?.time ?? null
+      if (tm === lastT) return
+      lastT = tm
+      showVal(tm)
+      if (tm === null || !param.point) { target.clearCrosshairPosition(); return }
+      const v = map().get(tm)
+      if (v === undefined) { target.clearCrosshairPosition(); return }
+      target.setCrosshairPosition(v, tm, targetSeries())
+    }
+    const onMain = mirror(fchart, () => line, () => fundMapsRef.current.val)
+    const onFund = mirror(main, () => seriesRef.current.candle, () => fundMapsRef.current.close)
+    main.subscribeCrosshairMove(onMain)
+    fchart.subscribeCrosshairMove(onFund)
+
+    const onResize = () => { if (el) fchart.applyOptions({ width: el.clientWidth }) }
+    window.addEventListener('resize', onResize)
+
+    return () => {
+      window.removeEventListener('resize', onResize)
+      try { main.timeScale().unsubscribeVisibleLogicalRangeChange(mainToFund) } catch (_) { /* main already gone */ }
+      try { main.unsubscribeCrosshairMove(onMain) } catch (_) { /* main already gone */ }
+      fchart.remove()
+      fundChartRef.current = null
+      fundBarsRef.current = null
+      fundLineRef.current = null
+      fundLinesRef.current = []
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layers.funding])
+
   // the user's horizontal lines (shared with the main chart; stored per pair)
   const ul = useUserLines({ ticker, containerRef, chartRef, seriesRef, lastEvent, defaultColor: C.user_line })
   const lastClose = data?.symbol === ticker && data?.candles?.length ? data.candles[data.candles.length - 1].close : null
@@ -321,24 +413,30 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       rightPriceScale: { borderColor: CT.border },
       timeScale: { borderColor: CT.border },
     })
-    rsiChartRef.current?.applyOptions({
-      layout: { textColor: CT.text },
-      grid: { vertLines: { color: CT.grid }, horzLines: { color: CT.grid } },
-      rightPriceScale: { borderColor: CT.border },
-      timeScale: { borderColor: CT.border },
-    })
+    for (const c of [rsiChartRef.current, fundChartRef.current]) {
+      c?.applyOptions({
+        layout: { textColor: CT.text },
+        grid: { vertLines: { color: CT.grid }, horzLines: { color: CT.grid } },
+        rightPriceScale: { borderColor: CT.border },
+        timeScale: { borderColor: CT.border },
+      })
+    }
   }, [CT])
 
   // 4h bars need the hour on the axis and in the crosshair label; 1d / 1w are dates only
   useEffect(() => {
     chartRef.current?.applyOptions({ timeScale: { timeVisible: intraday } })
     rsiChartRef.current?.applyOptions({ timeScale: { timeVisible: intraday } })
+    fundChartRef.current?.applyOptions({ timeScale: { timeVisible: intraday } })
   }, [intraday])
 
-  // the RSI strip carries the time axis, so the main chart drops its own
+  // the lowest strip carries the time axis (funding, else RSI), so the charts above it drop their own.
+  // Declared after the strips' creation effects, so on a toggle it runs once they exist.
   useEffect(() => {
-    chartRef.current?.applyOptions({ timeScale: { visible: !layers.rsi } })
-  }, [layers.rsi])
+    chartRef.current?.applyOptions({ timeScale: { visible: !layers.rsi && !layers.funding } })
+    rsiChartRef.current?.applyOptions({ timeScale: { visible: !layers.funding } })
+    fundChartRef.current?.applyOptions({ timeScale: { visible: true } })
+  }, [layers.rsi, layers.funding])
 
   // draw candles + lines + touch markers + optional S/R whenever data / colours / theme / switch change
   useEffect(() => {
@@ -357,6 +455,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     const rsiSer = rsiSeriesRef.current
     rsiLinesRef.current.forEach((l) => { try { rsiSer?.removePriceLine(l) } catch (_) { /* already gone */ } })
     rsiLinesRef.current = []
+    const fundBars = fundBarsRef.current
+    const fundLine = fundLineRef.current
+    fundLinesRef.current.forEach((l) => { try { fundLine?.removePriceLine(l) } catch (_) { /* already gone */ } })
+    fundLinesRef.current = []
 
     s.candle.applyOptions({
       upColor: C.candle_up, downColor: C.candle_down, wickUpColor: C.candle_up, wickDownColor: C.candle_down,
@@ -370,6 +472,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       rsiBandsRef.current?.ob.setData([])
       rsiBandsRef.current?.os.setData([])
       if (rsiValRef.current) rsiValRef.current.textContent = ''
+      fundBars?.setData([])
+      fundLine?.setData([])
+      fundMapsRef.current = { val: new Map(), close: new Map(), last: null }
+      if (fundValRef.current) fundValRef.current.textContent = ''
       return
     }
 
@@ -426,6 +532,40 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         [50, hexToRgba(NEUTRAL_MARK, 0.5), LineStyle.Dotted],
       ]) {
         rsiLinesRef.current.push(rsiSer.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: '' }))
+      }
+    }
+
+    // funding on the same bar index (whitespace where a bar has no settlement: before the history, the forming bar, 4h bars between settlements)
+    const fd = data.funding
+    const fundVals = new Map((fd?.points || []).map((p) => [p.time, p.value]))
+    fundMapsRef.current = { val: fundVals, close: new Map(candles.map((c) => [c.time, c.close])), last: fd?.summary?.value ?? null }
+    if (fundValRef.current) fundValRef.current.textContent = fd?.summary ? ` ${fd.summary.value > 0 ? '+' : ''}${fd.summary.value.toFixed(4)}%` : ''
+    if (fundBars && fundLine) {
+      const hi = fd?.params?.high
+      const lo = fd?.params?.low
+      // bars beyond mean +/- sigma are solid, the rest faded; green above zero, red below
+      fundBars.setData([
+        ...candles.map((c) => {
+          const v = fundVals.get(c.time)
+          if (v === undefined) return { time: c.time }
+          const extreme = (hi != null && v >= hi) || (lo != null && v <= lo)
+          return { time: c.time, value: v, color: hexToRgba(v >= 0 ? C.candle_up : C.candle_down, extreme ? 0.95 : 0.45) }
+        }),
+        ...future,
+      ])
+      const sm = new Map((fd?.smooth || []).map((p) => [p.time, p.value]))
+      fundLine.setData([
+        ...candles.map((c) => (sm.has(c.time) ? { time: c.time, value: sm.get(c.time) } : { time: c.time })),
+        ...future,
+      ])
+      if (fd) {
+        for (const [price, color, style] of [
+          [0, hexToRgba(NEUTRAL_MARK, 0.5), LineStyle.Dotted],
+          ...(hi != null ? [[hi, hexToRgba(NEUTRAL_MARK, 0.7), LineStyle.Dashed]] : []),
+          ...(lo != null ? [[lo, hexToRgba(NEUTRAL_MARK, 0.7), LineStyle.Dashed]] : []),
+        ]) {
+          fundLinesRef.current.push(fundLine.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: false, title: '' }))
+        }
       }
     }
 
@@ -636,6 +776,10 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
             title={t('RSI below the chart (Wilder, period 14, closed bars). Above 70 is overbought, below 30 is oversold: a description of momentum, not a signal.')}>
             RSI
           </button>
+          <button className={layers.funding ? 'active' : ''} onClick={() => toggleLayer('funding')}
+            title={t('Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars are beyond mean ± 2σ of the shown window: a description of how crowded one side is, not a signal.')}>
+            {t('Funding')}
+          </button>
         </div>
         <div className="seg">
           <button className={layers.nwe ? 'active' : ''} onClick={() => toggleLayer('nwe')}>{t('NW Envelope')}</button>
@@ -671,6 +815,19 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
             <div ref={rsiElRef} style={{ width: '100%' }} />
           </div>
         )}
+        {layers.funding && (
+          <div style={{ marginTop: 4, borderTop: '1px solid var(--border)', position: 'relative' }}>
+            <span style={{ position: 'absolute', top: 4, left: 8, zIndex: 3, fontSize: 11, color: FUNDING_COLOR, pointerEvents: 'none' }}>
+              {t('Funding')}<span ref={fundValRef} />
+            </span>
+            {data && data.symbol === ticker && !data.funding && (
+              <span style={{ position: 'absolute', top: 4, right: 80, zIndex: 3, fontSize: 11, color: 'var(--text-faint)', pointerEvents: 'none' }}>
+                {t('No funding history for this pair or range')}
+              </span>
+            )}
+            <div ref={fundElRef} style={{ width: '100%' }} />
+          </div>
+        )}
       </div>
 
       <div className="chart-legend">
@@ -685,6 +842,9 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         )}
         {layers.rsi && data?.rsi?.points?.length > 0 && (
           <span><span className="legend-dot" style={{ background: RSI_COLOR }} />RSI {data.rsi.params.period}</span>
+        )}
+        {layers.funding && data?.funding && (
+          <span><span className="legend-dot" style={{ background: FUNDING_COLOR }} />{t('Funding')} · {t('EMA {n}', { n: data.funding.params.smooth })}</span>
         )}
         {layers.nwe && data?.nwe && (
           <span>
@@ -849,6 +1009,18 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
                   {data.rsi.summary.value.toFixed(1)}
                   <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
                     {data.rsi.summary.zone === 'overbought' ? t('Overbought') : data.rsi.summary.zone === 'oversold' ? t('Oversold') : t('Neutral')}
+                  </span>
+                </span>
+              </div>
+            )}
+            {data?.symbol === ticker && data?.funding?.summary && (
+              <div className="row">
+                <span className="row-label" style={{ color: FUNDING_COLOR }}>{t('Funding (last closed bar)')}</span>
+                <span className="row-value">
+                  {data.funding.summary.value > 0 ? '+' : ''}{data.funding.summary.value.toFixed(4)}%
+                  <span style={{ marginLeft: 8, color: 'var(--text-dim)' }}>
+                    {data.funding.summary.zone === 'high' ? t('Elevated') : data.funding.summary.zone === 'low' ? t('Depressed') : t('Within the usual range')}
+                    {' · '}{t('smoothed')} {data.funding.summary.smooth > 0 ? '+' : ''}{data.funding.summary.smooth.toFixed(4)}%
                   </span>
                 </span>
               </div>

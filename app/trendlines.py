@@ -370,6 +370,115 @@ def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = 
     }
 
 
+# ---- Funding rate strip (TA tab, under the RSI) -------------------------------------------------------------
+FUNDING_SMOOTH = 5           # EMA span (in bars) of the smoothed funding line
+FUNDING_EXTREME_SIGMA = 2.0  # "elevated / depressed" = beyond mean +/- this many standard deviations of the shown window
+FUNDING_MIN_POINTS = 10      # fewer bars than this: no thresholds (a standard deviation of a handful of points means nothing)
+FUNDING_FETCH_LIMIT = 1000   # settlements requested from the exchange (8h interval: about 330 days)
+FUNDING_TTL_S = 900          # settlements change every 1-8h, so the TA refreshes (every minute) reuse the last fetch
+_FUNDING_CACHE: Dict[str, Tuple[float, List[Tuple[int, float]]]] = {}
+
+
+def bucket_funding(settlements: List[Tuple[int, float]], c_ts: np.ndarray, bar_s: int) -> Dict[int, float]:
+    """Sums the funding settlements (unix seconds, rate as a fraction) into the candles `c_ts` (bar open times,
+    ascending) and returns {bar open time: summed funding in PERCENT}.
+
+    A settlement at time T charges the period that ENDED at T, so it belongs to the bar that contains T - 1s
+    (the 00:00 settlement belongs to the previous day's bar, not to the day it opens). A bar that
+    no settlement falls into is missing from the result (on 4h bars with an 8h interval every other bar)."""
+    out: Dict[int, float] = {}
+    if len(c_ts) == 0:
+        return out
+    for ts, rate in settlements:
+        j = int(np.searchsorted(c_ts, ts - 1, side="right")) - 1
+        if j < 0 or (ts - 1) >= int(c_ts[j]) + bar_s:
+            continue
+        key = int(c_ts[j])
+        out[key] = out.get(key, 0.0) + rate * 100.0
+    return out
+
+
+def funding_json(settlements: List[Tuple[int, float]], ts_s: np.ndarray, show_from: int, bar_s: int) -> Optional[Dict]:
+    """Funding strip of the CLOSED bars for the TA tab: per-bar summed funding (%), its EMA, and the
+    mean +/- sigma band that marks an unusually high / low funding for this pair. Informational only:
+    positive funding means longs pay shorts, which describes how crowded the long side is, not where price goes.
+    None when there is nothing to show."""
+    if not settlements or len(ts_s) == 0:
+        return None
+    per_bar = bucket_funding(settlements, ts_s, bar_s)
+    first = max(0, show_from)
+    # older bars (before the exchange's history starts) are unknown, not zero; the bar the history starts inside
+    # would only hold part of its settlements, so it is left out too
+    earliest = min(t for t, _ in settlements)
+    shown = [int(t) for t in ts_s[first:] if int(t) in per_bar and int(t) >= earliest]
+    if not shown:
+        return None
+    vals = np.array([per_bar[t] for t in shown], dtype=float)
+    ema = pd.Series(vals).ewm(span=FUNDING_SMOOTH, adjust=False).mean().to_numpy()
+    points = [{"time": t, "value": round(float(v), 4)} for t, v in zip(shown, vals)]
+    smooth = [{"time": t, "value": round(float(v), 4)} for t, v in zip(shown, ema)]
+
+    hi = lo = mean = None
+    if len(vals) >= FUNDING_MIN_POINTS:
+        mean = float(vals.mean())
+        sd = float(vals.std(ddof=0))
+        if sd > 0:
+            hi, lo = mean + FUNDING_EXTREME_SIGMA * sd, mean - FUNDING_EXTREME_SIGMA * sd
+    last_v = float(vals[-1])
+    zone = "normal"
+    if hi is not None and last_v >= hi:
+        zone = "high"
+    elif lo is not None and last_v <= lo:
+        zone = "low"
+    return {
+        "params": {
+            "smooth": FUNDING_SMOOTH, "sigma": FUNDING_EXTREME_SIGMA,
+            "mean": round(mean, 4) if mean is not None else None,
+            "high": round(hi, 4) if hi is not None else None,
+            "low": round(lo, 4) if lo is not None else None,
+        },
+        "points": points,
+        "smooth": smooth,
+        "summary": {
+            "time": shown[-1], "value": round(last_v, 4), "smooth": round(float(ema[-1]), 4), "zone": zone,
+            "positive_share": round(float((vals > 0).mean()), 3),
+        },
+    }
+
+
+async def fetch_funding_history(exchange, symbol: str) -> List[Tuple[int, float]]:
+    """Funding settlements of the USDT perpetual for `symbol` as [(unix seconds, rate as a fraction)] ascending,
+    cached for FUNDING_TTL_S. Any failure returns [] (the strip is optional: the rest of the TA tab must not break).
+    A failed fetch is cached too, for a short time, so a broken endpoint is not hammered once a minute."""
+    import asyncio
+    import time
+
+    now = time.time()
+    hit = _FUNDING_CACHE.get(symbol)
+    if hit is not None and now - hit[0] < FUNDING_TTL_S:
+        return hit[1]
+    from derivatives import _to_swap_symbol  # lazy: keeps this module importable without the exchange stack
+    rows: List[Tuple[int, float]] = []
+    ok = True
+    try:
+        raw = await asyncio.to_thread(
+            exchange.fetch_funding_rate_history, _to_swap_symbol(symbol), None, FUNDING_FETCH_LIMIT)
+        for r in raw or []:
+            ts, rate = r.get("timestamp"), r.get("fundingRate")
+            if ts is None or rate is None:
+                continue
+            rows.append((int(ts) // 1000, float(rate)))
+        rows.sort()
+    except Exception as e:  # noqa: BLE001 - optional layer, never fatal
+        ok = False
+        logger.warning(f"[TA] funding history unavailable for {symbol}: {e}")
+    if len(_FUNDING_CACHE) >= 32:
+        _FUNDING_CACHE.pop(next(iter(_FUNDING_CACHE)))
+    # a failure is remembered for ~1 minute only (the timestamp is back-dated so the TTL ends sooner)
+    _FUNDING_CACHE[symbol] = (now if ok else now - FUNDING_TTL_S + 60, rows)
+    return rows
+
+
 def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int, period: int = 10, mult: float = 3.0) -> Dict:
     """Supertrend of the CLOSED bars for the TA tab: two series (up / down) with null where the other
     side is active so the UI can break the line at a flip, plus a summary of the latest state."""
@@ -722,6 +831,9 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: 
     nwe = nw_envelope(c_close, c_ts, max(0, show_from), h=getattr(cfg, "NWE_H", None),
                       mult=getattr(cfg, "NWE_MULT", None), window=getattr(cfg, "NWE_WINDOW", None))
 
+    # funding strip: optional, a failed exchange call just leaves it out
+    funding = funding_json(await fetch_funding_history(exchange, symbol), c_ts, max(0, show_from), TA_TIMEFRAMES[tf])
+
     tail = df.tail(candles_limit)
     n_tail = len(tail)
     candles = [
@@ -751,4 +863,5 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: 
         "supertrend": supertrend_json(closed, c_ts, max(0, show_from),
                                       getattr(cfg, "SUPERTREND_PERIOD", 10), getattr(cfg, "SUPERTREND_MULT", 3.0)),
         "rsi": rsi_json(c_close, c_ts, max(0, show_from)),
+        "funding": funding,
     }

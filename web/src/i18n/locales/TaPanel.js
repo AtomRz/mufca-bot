@@ -93,6 +93,15 @@ export default {
       'RSI под графиком (Уайлдер, период 14, закрытые бары). Выше 70 — перекупленность, ниже 30 — перепроданность: это описание импульса, а не сигнал.',
     'Overbought': 'Перекуплен',
     'Oversold': 'Перепродан',
+    'Funding': 'Фандинг',
+    'Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars are beyond mean ± 2σ of the shown window: a description of how crowded one side is, not a signal.':
+      'Ставка фандинга бессрочного контракта под RSI, сумма за бар, в %. Выше нуля лонги платят шортам, ниже нуля — шорты лонгам. Плотные столбцы — за пределами среднего ± 2σ показанного окна: это описание перекоса в одну сторону, а не сигнал.',
+    'No funding history for this pair or range': 'Нет истории фандинга для этой пары или диапазона',
+    'EMA {n}': 'EMA {n}',
+    'Funding (last closed bar)': 'Фандинг (последний закрытый бар)',
+    'Elevated': 'Повышен',
+    'Depressed': 'Понижен',
+    'Within the usual range': 'В обычных пределах',
   },
   ka: {
     'S/R levels': 'S/R დონეები',
@@ -186,5 +195,14 @@ export default {
       'RSI გრაფიკის ქვეშ (უაილდერი, პერიოდი 14, დახურული ბარები). 70-ზე მაღლა — გადაჭარბებული ყიდვა, 30-ზე დაბლა — გადაჭარბებული გაყიდვა: ეს იმპულსის აღწერაა და არა სიგნალი.',
     'Overbought': 'გადაჭარბებული ყიდვა',
     'Oversold': 'გადაჭარბებული გაყიდვა',
+    'Funding': 'ფანდინგი',
+    'Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars are beyond mean ± 2σ of the shown window: a description of how crowded one side is, not a signal.':
+      'უვადო კონტრაქტის ფანდინგის განაკვეთი RSI-ის ქვეშ, ბარზე შეჯამებული, %-ში. ნულზე მაღლა ლონგები უხდიან შორტებს, ნულზე დაბლა — შორტები ლონგებს. მკვრივი სვეტები ნაჩვენები ფანჯრის საშუალო ± 2σ-ს გარეთაა: ეს ერთი მხარის გადატვირთულობის აღწერაა და არა სიგნალი.',
+    'No funding history for this pair or range': 'ამ წყვილის ან დიაპაზონის ფანდინგის ისტორია არ არის',
+    'EMA {n}': 'EMA {n}',
+    'Funding (last closed bar)': 'ფანდინგი (ბოლო დახურული ბარი)',
+    'Elevated': 'მომატებული',
+    'Depressed': 'შემცირებული',
+    'Within the usual range': 'ჩვეულებრივ ფარგლებში',
   },
 }
