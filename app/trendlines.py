@@ -372,8 +372,8 @@ def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = 
 
 # ---- Funding rate strip (TA tab, under the RSI) -------------------------------------------------------------
 FUNDING_SMOOTH = 5           # EMA span (in bars) of the smoothed funding line
-FUNDING_EXTREME_SIGMA = 2.0  # "elevated / depressed" = beyond mean +/- this many standard deviations of the shown window
-FUNDING_MIN_POINTS = 10      # fewer bars than this: no thresholds (a standard deviation of a handful of points means nothing)
+FUNDING_LOW_PCT = 5.0        # "depressed" = in the lowest this-many percent of the pair's whole stored history (per bar size)
+FUNDING_MIN_POINTS = 30      # fewer history bars than this: no threshold (a 5th percentile of a handful of points means nothing)
 _FUNDING_TOPUP_TIMEOUT_S = 60  # the first pull pages back through ~12 requests; the strip never waits longer than this
 
 def bucket_funding(settlements: List[Tuple[int, float]], c_ts: np.ndarray, bar_s: int) -> Dict[int, float]:
@@ -400,10 +400,27 @@ def bucket_funding(settlements: List[Tuple[int, float]], c_ts: np.ndarray, bar_s
     return out
 
 
+def funding_history_bars(settlements: List[Tuple[int, float]], bar_s: int, phase: int, last_bar: int) -> np.ndarray:
+    """Per-bar summed funding (%) over the pair's WHOLE stored history, on the candle grid of `bar_s` seconds whose
+    bars open at times == `phase` (mod bar_s) - the phase is read from the real candles, so 1w bars (which open on a
+    Monday) fall on the right days. Only complete bars are returned: bars up to `last_bar` (the last CLOSED
+    bar's open time) that start at or after the first stored settlement (the bar the history starts inside is partial).
+    Same timestamp rounding and T - 1s rule as bucket_funding. Bars no settlement falls into are missing."""
+    sums: Dict[int, float] = {}
+    for ts, rate in settlements:
+        x = int(round(ts / 60.0)) * 60 - 1
+        start = (x - phase) // bar_s * bar_s + phase
+        sums[start] = sums.get(start, 0.0) + rate * 100.0
+    earliest = min(t for t, _ in settlements)
+    return np.array([v for st, v in sorted(sums.items()) if earliest <= st <= last_bar], dtype=float)
+
+
 def funding_json(settlements: List[Tuple[int, float]], ts_s: np.ndarray, show_from: int, bar_s: int) -> Optional[Dict]:
-    """Funding strip of the CLOSED bars for the TA tab: per-bar summed funding (%), its EMA, and the
-    mean +/- sigma band that marks an unusually high / low funding for this pair. Informational only:
-    positive funding means longs pay shorts, which describes how crowded the long side is, not where price goes.
+    """Funding strip of the CLOSED bars for the TA tab: per-bar summed funding (%), its EMA, and a "depressed" line
+    at the lowest FUNDING_LOW_PCT percent of this pair's whole stored history. There is deliberately no upper line:
+    on Gate the rate never went above the +0.01% per settlement baseline in the stored year, so the high side is
+    a ceiling, not a spread, while the low side (shorts paying longs) has real range. Informational only: positive
+    funding means longs pay shorts, which describes how crowded one side is, not where price goes.
     None when there is nothing to show."""
     if not settlements or len(ts_s) == 0:
         return None
@@ -420,29 +437,23 @@ def funding_json(settlements: List[Tuple[int, float]], ts_s: np.ndarray, show_fr
     points = [{"time": t, "value": round(float(v), 4)} for t, v in zip(shown, vals)]
     smooth = [{"time": t, "value": round(float(v), 4)} for t, v in zip(shown, ema)]
 
-    hi = lo = mean = None
-    if len(vals) >= FUNDING_MIN_POINTS:
-        mean = float(vals.mean())
-        sd = float(vals.std(ddof=0))
-        if sd > 0:
-            hi, lo = mean + FUNDING_EXTREME_SIGMA * sd, mean - FUNDING_EXTREME_SIGMA * sd
+    hist = funding_history_bars(settlements, bar_s, int(ts_s[0]) % bar_s, int(ts_s[-1]))
+    lo = rank = None
     last_v = float(vals[-1])
-    zone = "normal"
-    if hi is not None and last_v >= hi:
-        zone = "high"
-    elif lo is not None and last_v <= lo:
-        zone = "low"
+    if len(hist) >= FUNDING_MIN_POINTS:
+        lo = float(np.percentile(hist, FUNDING_LOW_PCT))
+        rank = float((hist <= last_v + 1e-12).mean())
+    zone = "low" if (lo is not None and last_v <= lo + 1e-12) else "normal"
     return {
         "params": {
-            "smooth": FUNDING_SMOOTH, "sigma": FUNDING_EXTREME_SIGMA,
-            "mean": round(mean, 4) if mean is not None else None,
-            "high": round(hi, 4) if hi is not None else None,
+            "smooth": FUNDING_SMOOTH, "low_pct": FUNDING_LOW_PCT, "bars": int(len(hist)),
             "low": round(lo, 4) if lo is not None else None,
         },
         "points": points,
         "smooth": smooth,
         "summary": {
             "time": shown[-1], "value": round(last_v, 4), "smooth": round(float(ema[-1]), 4), "zone": zone,
+            "rank": round(rank, 3) if rank is not None else None,
             "positive_share": round(float((vals > 0).mean()), 3),
         },
     }

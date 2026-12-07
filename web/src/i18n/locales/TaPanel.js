@@ -94,12 +94,12 @@ export default {
     'Overbought': 'Перекуплен',
     'Oversold': 'Перепродан',
     'Funding': 'Фандинг',
-    'Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars are beyond mean ± 2σ of the shown window: a description of how crowded one side is, not a signal.':
-      'Ставка фандинга бессрочного контракта под RSI, сумма за бар, в %. Выше нуля лонги платят шортам, ниже нуля — шорты лонгам. Плотные столбцы — за пределами среднего ± 2σ показанного окна: это описание перекоса в одну сторону, а не сигнал.',
+    'Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars and the dashed line mark the lowest 5% of the stored history of this pair (shorts paying longs); there is no upper line because on Gate the rate stays at or below its +0.01% baseline: a description of how crowded one side is, not a signal.':
+      'Ставка фандинга бессрочного контракта под RSI, сумма за бар, в %. Выше нуля лонги платят шортам, ниже нуля — шорты лонгам. Плотные столбцы и пунктирная линия — нижние 5% сохранённой истории пары (шорты платят лонгам); верхней линии нет, потому что на Gate ставка не поднимается выше базовых +0.01%: это описание перекоса в одну сторону, а не сигнал.',
     'No funding history for this pair or range': 'Нет истории фандинга для этой пары или диапазона',
     'EMA {n}': 'EMA {n}',
     'Funding (last closed bar)': 'Фандинг (последний закрытый бар)',
-    'Elevated': 'Повышен',
+    'lower than {pct}% of {n} bars': 'ниже, чем в {pct}% из {n} баров',
     'Depressed': 'Понижен',
     'Within the usual range': 'В обычных пределах',
   },
@@ -196,12 +196,12 @@ export default {
     'Overbought': 'გადაჭარბებული ყიდვა',
     'Oversold': 'გადაჭარბებული გაყიდვა',
     'Funding': 'ფანდინგი',
-    'Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars are beyond mean ± 2σ of the shown window: a description of how crowded one side is, not a signal.':
-      'უვადო კონტრაქტის ფანდინგის განაკვეთი RSI-ის ქვეშ, ბარზე შეჯამებული, %-ში. ნულზე მაღლა ლონგები უხდიან შორტებს, ნულზე დაბლა — შორტები ლონგებს. მკვრივი სვეტები ნაჩვენები ფანჯრის საშუალო ± 2σ-ს გარეთაა: ეს ერთი მხარის გადატვირთულობის აღწერაა და არა სიგნალი.',
+    'Funding rate of the perpetual contract below the RSI, summed per bar, in %. Above zero longs pay shorts, below zero shorts pay longs. Solid bars and the dashed line mark the lowest 5% of the stored history of this pair (shorts paying longs); there is no upper line because on Gate the rate stays at or below its +0.01% baseline: a description of how crowded one side is, not a signal.':
+      'უვადო კონტრაქტის ფანდინგის განაკვეთი RSI-ის ქვეშ, ბარზე შეჯამებული, %-ში. ნულზე მაღლა ლონგები უხდიან შორტებს, ნულზე დაბლა — შორტები ლონგებს. მკვრივი სვეტები და წყვეტილი ხაზი წყვილის შენახული ისტორიის ქვედა 5%-ს აღნიშნავს (შორტები უხდიან ლონგებს); ზედა ხაზი არ არის, რადგან Gate-ზე განაკვეთი საბაზო +0.01%-ს არ აღემატება: ეს ერთი მხარის გადატვირთულობის აღწერაა და არა სიგნალი.',
     'No funding history for this pair or range': 'ამ წყვილის ან დიაპაზონის ფანდინგის ისტორია არ არის',
     'EMA {n}': 'EMA {n}',
     'Funding (last closed bar)': 'ფანდინგი (ბოლო დახურული ბარი)',
-    'Elevated': 'მომატებული',
+    'lower than {pct}% of {n} bars': 'ქვემოთაა, ვიდრე {pct}% ({n} ბარიდან)',
     'Depressed': 'შემცირებული',
     'Within the usual range': 'ჩვეულებრივ ფარგლებში',
   },
