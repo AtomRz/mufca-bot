@@ -374,10 +374,7 @@ def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = 
 FUNDING_SMOOTH = 5           # EMA span (in bars) of the smoothed funding line
 FUNDING_EXTREME_SIGMA = 2.0  # "elevated / depressed" = beyond mean +/- this many standard deviations of the shown window
 FUNDING_MIN_POINTS = 10      # fewer bars than this: no thresholds (a standard deviation of a handful of points means nothing)
-FUNDING_FETCH_LIMIT = 1000   # settlements requested from the exchange (8h interval: about 330 days)
-FUNDING_TTL_S = 900          # settlements change every 1-8h, so the TA refreshes (every minute) reuse the last fetch
-_FUNDING_CACHE: Dict[str, Tuple[float, List[Tuple[int, float]]]] = {}
-
+_FUNDING_TOPUP_TIMEOUT_S = 60  # the first pull pages back through ~12 requests; the strip never waits longer than this
 
 def bucket_funding(settlements: List[Tuple[int, float]], c_ts: np.ndarray, bar_s: int) -> Dict[int, float]:
     """Sums the funding settlements (unix seconds, rate as a fraction) into the candles `c_ts` (bar open times,
@@ -448,35 +445,22 @@ def funding_json(settlements: List[Tuple[int, float]], ts_s: np.ndarray, show_fr
 
 async def fetch_funding_history(exchange, symbol: str) -> List[Tuple[int, float]]:
     """Funding settlements of the USDT perpetual for `symbol` as [(unix seconds, rate as a fraction)] ascending,
-    cached for FUNDING_TTL_S. Any failure returns [] (the strip is optional: the rest of the TA tab must not break).
-    A failed fetch is cached too, for a short time, so a broken endpoint is not hammered once a minute."""
+    from our own database (candles.db, table `funding`). The exchange is only asked for what is new
+    (candles.topup_funding: throttled, 1 request in the routine case; the first run pages back ~400 days),
+    and the collector keeps the table current even when nobody opens the TA tab.
+    The strip is optional: any failure just returns what is already stored ([] at worst) and never breaks the tab."""
     import asyncio
-    import time
 
-    now = time.time()
-    hit = _FUNDING_CACHE.get(symbol)
-    if hit is not None and now - hit[0] < FUNDING_TTL_S:
-        return hit[1]
-    from derivatives import _to_swap_symbol  # lazy: keeps this module importable without the exchange stack
-    rows: List[Tuple[int, float]] = []
-    ok = True
+    import candles  # lazy: keeps this module importable without the exchange stack
     try:
-        raw = await asyncio.to_thread(
-            exchange.fetch_funding_rate_history, _to_swap_symbol(symbol), None, FUNDING_FETCH_LIMIT)
-        for r in raw or []:
-            ts, rate = r.get("timestamp"), r.get("fundingRate")
-            if ts is None or rate is None:
-                continue
-            rows.append((int(ts) // 1000, float(rate)))
-        rows.sort()
+        await asyncio.wait_for(asyncio.to_thread(candles.topup_funding, exchange, symbol), _FUNDING_TOPUP_TIMEOUT_S)
     except Exception as e:  # noqa: BLE001 - optional layer, never fatal
-        ok = False
-        logger.warning(f"[TA] funding history unavailable for {symbol}: {e}")
-    if len(_FUNDING_CACHE) >= 32:
-        _FUNDING_CACHE.pop(next(iter(_FUNDING_CACHE)))
-    # a failure is remembered for ~1 minute only (the timestamp is back-dated so the TTL ends sooner)
-    _FUNDING_CACHE[symbol] = (now if ok else now - FUNDING_TTL_S + 60, rows)
-    return rows
+        logger.warning(f"[TA] funding top-up failed for {symbol}: {e!r}")
+    try:
+        return await asyncio.to_thread(candles.funding_load, symbol)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[TA] funding history unreadable for {symbol}: {e!r}")
+        return []
 
 
 def supertrend_json(closed: pd.DataFrame, ts_s: np.ndarray, show_from: int, period: int = 10, mult: float = 3.0) -> Dict:

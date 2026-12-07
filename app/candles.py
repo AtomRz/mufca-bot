@@ -16,6 +16,10 @@ Gaps: where the exchange skipped bars, or the bot was offline for longer than th
 exchange's history window, the missing range is recorded in `gaps` instead of being
 invented. A later import of Gate's monthly archives (download.gatedata.org) can fill them.
 
+Funding rates of the USDT perpetuals live here too (table `funding`, see "funding history"
+below): Gate serves them 100 settlements per request, so the history is paged once, stored
+and topped up from then on.
+
 This file is a separate SQLite database (not mufca.db): it is large and has its own
 lifecycle, and it must not bloat the history backups.
 
@@ -129,6 +133,14 @@ def _ensure_schema() -> None:
                        to_ts    INTEGER NOT NULL,
                        found_at INTEGER NOT NULL,
                        PRIMARY KEY (market, ticker, tf, from_ts)
+                   ) WITHOUT ROWID"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS funding (
+                       ticker TEXT NOT NULL,
+                       ts     INTEGER NOT NULL,
+                       rate   REAL NOT NULL,
+                       PRIMARY KEY (ticker, ts)
                    ) WITHOUT ROWID"""
             )
             conn.execute("COMMIT")
@@ -388,6 +400,115 @@ def topup(exchange: ccxt.Exchange, market: str, ticker: str, tf: str) -> int:
     return inserted
 
 
+# ── funding history ───────────────────────────────────────────────────
+# Gate's /futures/{settle}/funding_rate returns 100 settlements per request (a larger `limit` is
+# ignored), so the history is paged backwards (`until`). Settlements never change once published, so
+# a stored one is never rewritten. Used by the TA tab's funding strip and by the collector below.
+FUNDING_PAGE = 100            # settlements per request
+FUNDING_MAX_PAGES = 12        # one pull reaches back at most ~1200 settlements (8h interval: ~400 days)
+FUNDING_REFRESH_S = 900       # a pair is topped up at most this often (settlements come every 1-8h)
+FUNDING_RETRY_S = 60          # ... or this soon after a failed attempt
+_funding_lock = threading.Lock()   # one pull at a time: the TA tab and the collector never page the same pair twice
+_funding_next: Dict[str, float] = {}
+
+
+def funding_load(ticker: str) -> List[Tuple[int, float]]:
+    """Every stored settlement of `ticker` as [(unix seconds, rate as a fraction)], oldest first."""
+    _check_ticker(ticker)
+    rows = _conn().execute("SELECT ts, rate FROM funding WHERE ticker = ? ORDER BY ts", (ticker,)).fetchall()
+    return [(int(t), float(r)) for t, r in rows]
+
+
+def funding_save(ticker: str, rows: List[Tuple[int, float]]) -> int:
+    """Stores settlements ([(unix seconds, rate)]); ones already stored are left alone. Returns the number of NEW rows."""
+    _check_ticker(ticker)
+    clean = [(ticker, int(t), float(r)) for t, r in rows if math.isfinite(r)]
+    if not clean:
+        return 0
+    conn = _conn()
+    before = conn.execute("SELECT COUNT(*) FROM funding WHERE ticker = ?", (ticker,)).fetchone()[0]
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.executemany("INSERT OR IGNORE INTO funding (ticker, ts, rate) VALUES (?, ?, ?)", clean)
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    return conn.execute("SELECT COUNT(*) FROM funding WHERE ticker = ?", (ticker,)).fetchone()[0] - before
+
+
+def funding_coverage() -> List[Dict[str, Any]]:
+    """Per pair: how many settlements are stored and from / to when (unix seconds)."""
+    rows = _conn().execute("SELECT ticker, COUNT(*), MIN(ts), MAX(ts) FROM funding GROUP BY ticker ORDER BY ticker").fetchall()
+    return [{"ticker": t, "rows": int(n), "first": int(a), "last": int(b)} for t, n, a, b in rows]
+
+
+def pull_funding_pages(fetch, have: Dict[int, float], max_pages: int = FUNDING_MAX_PAGES,
+                       page_size: int = FUNDING_PAGE) -> Tuple[int, bool]:
+    """Pages BACKWARDS through the exchange's funding history, merging into `have` ({unix seconds: rate}).
+    `fetch(limit, until_ms)` returns one page as ccxt funding-rate-history rows (until_ms=None = the newest page).
+    Stops on an empty page, on a page that reaches settlements we already have (everything older is
+    then already known, so a routine top-up costs one request), or after `max_pages`.
+    Returns (settlements added, whether it reached known data or the start of the history). Exceptions from
+    `fetch` propagate; whatever was merged before stays in `have`."""
+    added = 0
+    until_ms: Optional[int] = None
+    for _ in range(max(1, max_pages)):
+        page = fetch(page_size, until_ms) or []
+        valid = fresh = 0
+        oldest_ms: Optional[int] = None
+        for r in page:
+            ts, rate = r.get("timestamp"), r.get("fundingRate")
+            if ts is None or rate is None:
+                continue
+            ts = int(ts)
+            valid += 1
+            oldest_ms = ts if oldest_ms is None else min(oldest_ms, ts)
+            if ts // 1000 not in have:
+                have[ts // 1000] = float(rate)
+                fresh += 1
+        added += fresh
+        if valid == 0 or fresh < valid:
+            return added, True
+        until_ms = (oldest_ms or 0) - 1
+    return added, False
+
+
+def topup_funding(exchange: ccxt.Exchange, ticker: str, force: bool = False) -> int:
+    """Brings the stored funding history of `ticker` up to date: pages back from the newest settlement until it
+    meets what is already stored (the first run goes as far back as FUNDING_MAX_PAGES allows) and stores the new
+    rows. Throttled per pair (FUNDING_REFRESH_S, FUNDING_RETRY_S after a failure), so the collector and every TA
+    refresh may call it freely. Blocking - call it from a worker thread. Returns the number of NEW rows.
+
+    Nothing is stored when a pull fails half-way: pages arrive newest first, so a partial save could leave a hole
+    between old and new rows that no later top-up would look at again. The next attempt simply repeats it."""
+    _check_ticker(ticker)
+    from derivatives import _to_swap_symbol  # lazy: derivatives imports this package's config / exchange stack
+    with _funding_lock:
+        now = time.time()
+        if not force and now < _funding_next.get(ticker, 0.0):
+            return 0
+        swap = _to_swap_symbol(ticker)
+        have: Dict[int, float] = dict(funding_load(ticker))
+
+        def fetch(limit: int, until_ms: Optional[int]):
+            params = {} if until_ms is None else {"until": until_ms}
+            return exchange.fetch_funding_rate_history(swap, None, limit, params)
+
+        known = set(have)
+        try:
+            pull_funding_pages(fetch, have)
+        except Exception:
+            _funding_next[ticker] = now + FUNDING_RETRY_S
+            raise
+        added = funding_save(ticker, [(t, r) for t, r in have.items() if t not in known])
+        _funding_next[ticker] = now + FUNDING_REFRESH_S
+        return added
+
+
 # ── the background collector ──────────────────────────────────────────
 def _make_exchange() -> ccxt.Exchange:
     # the collector gets its own client, so it never competes with the scanner's
@@ -420,6 +541,17 @@ async def collect_once(exchange: ccxt.Exchange) -> Dict[str, int]:
             if n:
                 added[f"{ticker} {tf}"] = n
     _last_cycle["failed"], _last_cycle["total"] = failed, total
+    # funding rates ride along (not counted in failed / total: they must not trip the stall alert)
+    for ticker in list(_cfg.TICKERS):
+        try:
+            n = await asyncio.to_thread(topup_funding, exchange, ticker)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"[CANDLES] funding {ticker}: {e}")
+            continue
+        if n:
+            added[f"{ticker} funding"] = n
     return added
 
 
