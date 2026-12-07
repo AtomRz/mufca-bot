@@ -382,11 +382,16 @@ def bucket_funding(settlements: List[Tuple[int, float]], c_ts: np.ndarray, bar_s
 
     A settlement at time T charges the period that ENDED at T, so it belongs to the bar that contains T - 1s
     (the 00:00 settlement belongs to the previous day's bar, not to the day it opens). A bar that
-    no settlement falls into is missing from the result (on 4h bars with an 8h interval every other bar)."""
+    no settlement falls into is missing from the result (on 4h bars with an 8h interval every other bar).
+
+    Gate stamps settlements with a 1-3 second jitter around the real settlement minute (e.g. 00:00:01), and the
+    T - 1s rule above only works for an exact boundary: a settlement stamped 00:00:01 would land in the bar that
+    OPENS at 00:00, so some days got 4 settlements and others 2. Timestamps are therefore rounded to the minute first."""
     out: Dict[int, float] = {}
     if len(c_ts) == 0:
         return out
     for ts, rate in settlements:
+        ts = int(round(ts / 60.0)) * 60
         j = int(np.searchsorted(c_ts, ts - 1, side="right")) - 1
         if j < 0 or (ts - 1) >= int(c_ts[j]) + bar_s:
             continue
