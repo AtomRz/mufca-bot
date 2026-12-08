@@ -930,6 +930,33 @@ _supertrend_config = load_supertrend_config()
 SUPERTREND_PERIOD = _supertrend_config["period"]
 SUPERTREND_MULT = _supertrend_config["mult"]
 
+# 🆕 RSI strip on the web TA tab (trendlines.rsi_json(): Wilder RSI of the closed bars): period and the two levels
+# that shade the overbought / oversold zones. The line colour lives with the other chart colours (rsi_line in
+# chart_colors.json). VISUAL ONLY - no filter or signal reads it. Editable at runtime via /api/config/rsi.
+RSI_FILE = os.path.join(DATA_DIR, "rsi.json")
+RSI_LIMITS = {"period": (2, 100), "overbought": (51.0, 99.0), "oversold": (1.0, 49.0)}
+_RSI_DEFAULTS = {
+    "period": 14,           # Wilder length, in bars
+    "overbought": 70.0,     # the RSI above this level is overbought
+    "oversold": 30.0,       # ... below this one oversold
+}
+
+def load_rsi_config() -> dict:
+    out = _load_typed(RSI_FILE, _RSI_DEFAULTS)
+    for k, (lo, hi) in RSI_LIMITS.items():            # hand-edited file: out-of-range value -> default
+        if not (lo <= out[k] <= hi):
+            logger.error(f"[CONFIG] rsi.json[{k!r}]={out[k]!r} outside {lo}..{hi} - using default")
+            out[k] = _RSI_DEFAULTS[k]
+    return out
+
+def save_rsi_config(data: dict):
+    safe_json_save(RSI_FILE, data)
+
+_rsi_config = load_rsi_config()
+RSI_PERIOD = _rsi_config["period"]
+RSI_OVERBOUGHT = _rsi_config["overbought"]
+RSI_OVERSOLD = _rsi_config["oversold"]
+
 # =====================================================================
 # 📊  VOLUME PROFILE (POC / Value Area)
 # =====================================================================
@@ -1730,6 +1757,8 @@ _COLOR_DEFAULTS = {
     # 🆕 Supertrend on the web TA tab
     "supertrend_up": "#4dd043",
     "supertrend_down": "#fb4160",
+    # 🆕 RSI line on the web TA tab
+    "rsi_line": "#8b5cf6",
     # 🆕 user-drawn horizontal lines on the web Chart tab
     "user_line": "#4aa3ff",
 }

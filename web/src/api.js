@@ -295,6 +295,8 @@ export const api = {
     request('/api/chart-lines', { method: 'POST', body: JSON.stringify({ ticker, lines }) }),
   setSupertrend: (patch) =>
     request('/api/config/supertrend', { method: 'POST', body: JSON.stringify(patch) }),
+  setRsi: (patch) =>
+    request('/api/config/rsi', { method: 'POST', body: JSON.stringify(patch) }),
   getHistorySummary: (origin = 'all') => request(`/api/history/summary?origin=${origin}`),
   getHistoryRecords: (ticker, tf, side, track = 'a', limit = 30, origin = 'all') =>
     request(
