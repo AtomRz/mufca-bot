@@ -21,7 +21,7 @@ const RSI_COLOR = '#8b5cf6' // violet: readable on both the dark and the light c
 const RSI_HEIGHT = 150 // px; lightweight-charts v4 has no panes, so the RSI is a second chart under the candles
 const FUNDING_COLOR = '#14b8a6' // teal: readable on both themes, distinct from RSI (violet) / EMA 50 (amber) / EMA 200 (blue)
 const FUNDING_HEIGHT = 120 // px; a third chart under the RSI, same reason as the RSI strip (no panes in lightweight-charts v4)
-const PRICE_SCALE_MIN_W = 72 // both charts reserve the same width on the right so their plot areas line up
+const PRICE_SCALE_MIN_W = 72 // starting width of every right price scale; alignScales() raises all of them to the widest one
 // 1px lines: the plain Dashed pattern (2px on / 2px off) reads as dots at that width, so 'dashed' is the long one
 const NWE_LINE_STYLES = { dashed: LineStyle.LargeDashed, dotted: LineStyle.Dotted, solid: LineStyle.Solid }
 const CP_SHORT = { pin_bar: 'PIN', engulfing: 'ENG', inside_bar: 'IN' }
@@ -104,6 +104,30 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const fundValRef = useRef(null) // header text: funding under the crosshair (or the last one)
   const fundMapsRef = useRef({ val: new Map(), close: new Map(), last: null })
   const requestIdRef = useRef(0) // ignore stale responses when switching pairs quickly
+  const scaleWRef = useRef(PRICE_SCALE_MIN_W) // common width of the right price scales (px)
+  const alignRafRef = useRef(0)
+
+  // The three charts are tied together by LOGICAL range (bar index), so their plot areas must be exactly as wide.
+  // Each right price scale sizes itself to its labels ("90000.00" vs "0.020%" / "70"), and a few px of difference
+  // is a bar-and-a-bit at the right end: the oscillators drew one bar to the right of the candles and the mirrored
+  // crosshair sat a bar off. Every scale gets the widest measured width as its minimum (it only grows, so no flicker).
+  const alignScales = useCallback(() => {
+    if (alignRafRef.current) return
+    alignRafRef.current = requestAnimationFrame(() => {
+      alignRafRef.current = 0
+      const cs = [chartRef.current, rsiChartRef.current, fundChartRef.current].filter(Boolean)
+      if (cs.length < 2) return
+      let w = scaleWRef.current
+      for (const c of cs) {
+        try { w = Math.max(w, Math.ceil(c.priceScale('right').width())) } catch (_) { /* chart being removed */ }
+      }
+      if (w === scaleWRef.current) return
+      scaleWRef.current = w
+      for (const c of cs) {
+        try { c.applyOptions({ rightPriceScale: { minimumWidth: w } }) } catch (_) { /* chart being removed */ }
+      }
+    })
+  }, [])
   const lastLoadRef = useRef(0)
   const lastSelectionRef = useRef(null)
   const themeRef = useRef(theme)
@@ -178,7 +202,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
         fontSize: 11,
       },
       grid: { vertLines: { color: ct.grid }, horzLines: { color: ct.grid } },
-      rightPriceScale: { borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W },
+      rightPriceScale: { borderColor: ct.border, minimumWidth: scaleWRef.current },
       timeScale: { borderColor: ct.border, timeVisible: false, rightOffset: 4 },
       crosshair: { mode: 0 },
       height: 520,
@@ -192,6 +216,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       wickDownColor: C.candle_down,
     })
     const detachOhlc = attachOhlcBox(chart, seriesRef.current.candle, ohlcRef)
+    chart.timeScale().subscribeVisibleLogicalRangeChange(alignScales)
 
     const handleResize = () => {
       if (containerRef.current) chart.applyOptions({ width: containerRef.current.clientWidth })
@@ -211,6 +236,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     return () => {
       detachOhlc()
+      if (alignRafRef.current) { cancelAnimationFrame(alignRafRef.current); alignRafRef.current = 0 }
       window.removeEventListener('resize', handleResize)
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchend', onTouchEnd)
@@ -238,7 +264,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       },
       grid: { vertLines: { color: ct.grid }, horzLines: { color: ct.grid } },
       rightPriceScale: {
-        borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W, scaleMargins: { top: 0.06, bottom: 0.06 },
+        borderColor: ct.border, minimumWidth: scaleWRef.current, scaleMargins: { top: 0.06, bottom: 0.06 },
       },
       timeScale: { borderColor: ct.border, timeVisible: intraday, rightOffset: 4 },
       crosshair: { mode: 0, horzLine: { labelVisible: false } },
@@ -264,6 +290,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     })
     rsiChartRef.current = rsi
     rsiSeriesRef.current = ser
+    alignScales()
 
     const cur = main.timeScale().getVisibleLogicalRange()
     if (cur) rsi.timeScale().setVisibleLogicalRange(cur)
@@ -331,7 +358,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       },
       grid: { vertLines: { color: ct.grid }, horzLines: { color: ct.grid } },
       rightPriceScale: {
-        borderColor: ct.border, minimumWidth: PRICE_SCALE_MIN_W, scaleMargins: { top: 0.1, bottom: 0.1 },
+        borderColor: ct.border, minimumWidth: scaleWRef.current, scaleMargins: { top: 0.1, bottom: 0.1 },
       },
       timeScale: { borderColor: ct.border, timeVisible: intraday, rightOffset: 4 },
       crosshair: { mode: 0, horzLine: { labelVisible: false } },
@@ -349,6 +376,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     fundChartRef.current = fchart
     fundBarsRef.current = bars
     fundLineRef.current = line
+    alignScales()
 
     const cur = main.timeScale().getVisibleLogicalRange()
     if (cur) fchart.timeScale().setVisibleLogicalRange(cur)
@@ -690,6 +718,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       chart.timeScale().setVisibleLogicalRange(savedRange)
     }
     lastSelectionRef.current = key
+    alignScales()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, C, theme, showSR, layers, nwe?.style, nwe?.show_mid])
 
