@@ -350,9 +350,11 @@ def rsi_series(close: np.ndarray, period: int = RSI_PERIOD) -> np.ndarray:
     return out
 
 
-def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = RSI_PERIOD) -> Dict:
+def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = RSI_PERIOD,
+             overbought: float = RSI_OVERBOUGHT, oversold: float = RSI_OVERSOLD) -> Dict:
     """RSI of the CLOSED bars for the TA tab's oscillator pane, plus a summary of the latest bar.
-    Informational only (nothing in the signal path reads it)."""
+    `overbought` / `oversold` are the levels of the shaded zones (Settings). Informational only
+    (nothing in the signal path reads it)."""
     r = rsi_series(close, period)
     points = [{"time": int(ts_s[i]), "value": round(float(r[i]), 2)}
               for i in range(max(0, show_from), len(close)) if math.isfinite(r[i])]
@@ -361,10 +363,10 @@ def rsi_json(close: np.ndarray, ts_s: np.ndarray, show_from: int, period: int = 
         v = float(r[-1])
         summary = {
             "value": round(v, 1),
-            "zone": "overbought" if v >= RSI_OVERBOUGHT else "oversold" if v <= RSI_OVERSOLD else "neutral",
+            "zone": "overbought" if v >= overbought else "oversold" if v <= oversold else "neutral",
         }
     return {
-        "params": {"period": int(period), "overbought": RSI_OVERBOUGHT, "oversold": RSI_OVERSOLD},
+        "params": {"period": int(period), "overbought": float(overbought), "oversold": float(oversold)},
         "points": points,
         "summary": summary,
     }
@@ -862,6 +864,9 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: 
         "nwe": nwe,
         "supertrend": supertrend_json(closed, c_ts, max(0, show_from),
                                       getattr(cfg, "SUPERTREND_PERIOD", 10), getattr(cfg, "SUPERTREND_MULT", 3.0)),
-        "rsi": rsi_json(c_close, c_ts, max(0, show_from)),
+        "rsi": rsi_json(c_close, c_ts, max(0, show_from),
+                        period=int(getattr(cfg, "RSI_PERIOD", None) or RSI_PERIOD),
+                        overbought=float(getattr(cfg, "RSI_OVERBOUGHT", None) or RSI_OVERBOUGHT),
+                        oversold=float(getattr(cfg, "RSI_OVERSOLD", None) or RSI_OVERSOLD)),
         "funding": funding,
     }

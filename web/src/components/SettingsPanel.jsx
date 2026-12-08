@@ -341,6 +341,7 @@ export default function SettingsPanel({ config, onChanged }) {
   const saveSmc = (field, value) => run(`smc_${field}`, () => api.setSmcOverlay({ [field]: value }))
   const saveNwe = (field, value) => run(`nwe_${field}`, () => api.setNwe({ [field]: value }))
   const saveSupertrend = (field, value) => run(`supertrend_${field}`, () => api.setSupertrend({ [field]: value }))
+  const saveRsi = (field, value) => run(`rsi_${field}`, () => api.setRsi({ [field]: value }))
 
   return (
     <div>
@@ -1075,6 +1076,32 @@ export default function SettingsPanel({ config, onChanged }) {
             <ColorField label="Supertrend downtrend" value={colors.supertrend_down || '#f2637a'} onSave={(v) => saveColor('supertrend_down', v)} />
             <p style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 10 }}>
               {t('Shown on the TA tab (switch the layer on there), calculated on closed candles. The same Supertrend on the daily timeframe sets the colour of the HTF badge in the top bar. Purely visual: nothing here is read by signals, filters, TP/SL or confidence.')}
+            </p>
+          </div>
+
+          <div className="panel">
+            <h3 className="panel-title">{t('RSI (TA tab)')}</h3>
+            <NumberField
+              label="RSI period" hint="2–100 bars; shorter = more sensitive and jumpier, longer = smoother"
+              value={config.rsi?.period ?? 14}
+              min={2} max={100} busyKey="rsi_period" busy={busy}
+              onSave={(v) => saveRsi('period', v)}
+            />
+            <NumberField
+              label="RSI overbought level" hint="51–99; the RSI above this level is overbought (zone shaded red)"
+              value={config.rsi?.overbought ?? 70}
+              min={51} max={99} step={1} busyKey="rsi_overbought" busy={busy}
+              onSave={(v) => saveRsi('overbought', v)}
+            />
+            <NumberField
+              label="RSI oversold level" hint="1–49; the RSI below this level is oversold (zone shaded green)"
+              value={config.rsi?.oversold ?? 30}
+              min={1} max={49} step={1} busyKey="rsi_oversold" busy={busy}
+              onSave={(v) => saveRsi('oversold', v)}
+            />
+            <ColorField label="RSI line" value={colors.rsi_line || '#8b5cf6'} onSave={(v) => saveColor('rsi_line', v)} />
+            <p style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 10 }}>
+              {t('Shown on the TA tab (switch the layer on there), calculated on closed candles with Wilder smoothing. The zone colours are the MFI overbought / oversold colours from Chart Colors. Purely visual: nothing here is read by signals, filters, TP/SL or confidence.')}
             </p>
           </div>
 

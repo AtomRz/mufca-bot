@@ -2002,6 +2002,7 @@ async def get_config():
         "smc_overlay": _smc_overlay_settings(),
         "nwe": _nwe_settings(),
         "supertrend": _supertrend_settings(),
+        "rsi": _rsi_settings(),
         "colors": _cfg.CHART_COLORS,
         "timeframes": TIMEFRAMES,
         "pairs": _cfg.TICKERS,
@@ -3065,6 +3066,40 @@ async def set_supertrend(body: SupertrendIn):
     return _supertrend_settings()
 
 
+def _rsi_settings() -> dict:
+    return {"period": _cfg.RSI_PERIOD, "overbought": _cfg.RSI_OVERBOUGHT, "oversold": _cfg.RSI_OVERSOLD}
+
+
+class RsiIn(BaseModel):
+    period: Optional[int] = None
+    overbought: Optional[float] = None
+    oversold: Optional[float] = None
+
+
+@app.post("/api/config/rsi")
+async def set_rsi(body: RsiIn):
+    """RSI strip on the web TA tab. VISUAL ONLY: nothing in the signal path reads it, so no state reset -
+    the TA tab simply recalculates with the new values."""
+    updates = body.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(400, "At least one field is required")
+    for key, (lo, hi) in _cfg.RSI_LIMITS.items():
+        if key in updates:
+            v = updates[key]
+            if not math.isfinite(v) or not (lo <= v <= hi):
+                raise HTTPException(400, f"{key} must be between {lo:g} and {hi:g}")
+    # validated as a pair: the limits already keep overbought above 50 and oversold below it
+    if "period" in updates:
+        _cfg.RSI_PERIOD = int(updates["period"])
+    if "overbought" in updates:
+        _cfg.RSI_OVERBOUGHT = float(updates["overbought"])
+    if "oversold" in updates:
+        _cfg.RSI_OVERSOLD = float(updates["oversold"])
+    _cfg.save_rsi_config(_rsi_settings())
+    await broadcast_event({"type": "config_changed", "key": "rsi"})
+    return _rsi_settings()
+
+
 class ChartLineIn(BaseModel):
     id: str
     price: float
@@ -3158,6 +3193,7 @@ class ColorsIn(BaseModel):
     nwe_mid: Optional[str] = None
     supertrend_up: Optional[str] = None
     supertrend_down: Optional[str] = None
+    rsi_line: Optional[str] = None
     user_line: Optional[str] = None
 
 

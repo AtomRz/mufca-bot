@@ -63,6 +63,8 @@ export const DEFAULT_COLORS = {
   // 🆕 Supertrend on the TA tab (configurable in Settings)
   supertrend_up: '#4dd043',
   supertrend_down: '#fb4160',
+  // 🆕 RSI line on the TA tab (configurable in Settings)
+  rsi_line: '#8b5cf6',
   // 🆕 user-drawn horizontal lines (configurable in Settings)
   user_line: '#4aa3ff',
 }
