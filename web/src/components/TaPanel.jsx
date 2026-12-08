@@ -170,6 +170,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
   const viewRef = useRef({}) // key -> anchored pan / zoom
   const drawingRef = useRef(false) // true while a redraw (series emptied / refilled) may shuffle the range
   const curKeyRef = useRef(null)
+  const drawTimerRef = useRef(0)
   const curTimesRef = useRef([])
   const themeRef = useRef(theme)
   themeRef.current = theme
@@ -348,7 +349,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     // pan / zoom either chart, the other follows (equal ranges are skipped, so no ping-pong)
     const follow = (from, to) => (range) => {
-      if (!range || sameRange(range, to.timeScale().getVisibleLogicalRange())) return
+      if (drawingRef.current || !range || sameRange(range, to.timeScale().getVisibleLogicalRange())) return
       to.timeScale().setVisibleLogicalRange(range)
     }
     const mainToRsi = follow(main, rsi)
@@ -433,7 +434,7 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     if (cur) fchart.timeScale().setVisibleLogicalRange(cur)
 
     const follow = (from, to) => (range) => {
-      if (!range || sameRange(range, to.timeScale().getVisibleLogicalRange())) return
+      if (drawingRef.current || !range || sameRange(range, to.timeScale().getVisibleLogicalRange())) return
       to.timeScale().setVisibleLogicalRange(range)
     }
     const mainToFund = follow(main, fchart)
@@ -525,7 +526,8 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     // read the user's pan / zoom BEFORE touching any series (removing the projection series shifts it)
     drawingRef.current = true
-    requestAnimationFrame(() => requestAnimationFrame(() => { drawingRef.current = false }))
+    if (drawTimerRef.current) clearTimeout(drawTimerRef.current)
+    drawTimerRef.current = setTimeout(() => { drawingRef.current = false }, 300)
 
     // clear what the previous draw added
     s.extras.forEach((x) => { try { chart.removeSeries(x) } catch (_) { /* already gone */ } })
@@ -766,13 +768,18 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
     const key = `${data.symbol}|${data.timeframe}`
     const times = candles.map((c) => c.time)
     const view = viewRef.current[key] || loadView(key)
+    let target
     if (view) {
-      chart.timeScale().setVisibleLogicalRange(rangeFromView(view, times))
+      target = rangeFromView(view, times)
     } else {
       const n = candles.length
       const ahead = future.length
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - VIEW_BARS), to: n - 1 + ahead + 4 })
+      target = { from: Math.max(0, n - VIEW_BARS), to: n - 1 + ahead + 4 }
     }
+    // the linked strips are told explicitly: their follow handlers are muted during a redraw, because the
+    // series swap shifts every chart's range and the strips used to feed that back into the main chart
+    chart.timeScale().setVisibleLogicalRange(target)
+    for (const c of [rsiChartRef.current, fundChartRef.current]) c?.timeScale().setVisibleLogicalRange(target)
     curKeyRef.current = key
     curTimesRef.current = times
     lastSelectionRef.current = key
