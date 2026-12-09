@@ -255,6 +255,8 @@ export const api = {
     request('/api/missedsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, swing }) }),
   runHtfSim: ({ ticker, tf, numBars = 6000, htf = '4h' } = {}) =>
     request('/api/htfsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, htf: htf || null }) }),
+  runScalpSim: ({ ticker, tf, numBars = 9900, fee = null, slip = null } = {}) =>
+    request('/api/scalpsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, fee, slip }) }),
   pinFilters: (ticker, tf, filters) =>
     request('/api/filter-overrides', { method: 'POST', body: JSON.stringify({ ticker, tf, filters }) }),
   revertFilterOverrides: () =>
