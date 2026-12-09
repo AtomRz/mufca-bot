@@ -34,6 +34,23 @@ to revert to (the stop is still an ATR multiple, from the entry):
                      target = the 20-bar mean.
 Trades whose target is closer than 0.6 ATR are not taken (there is nothing to earn after costs).
 
+A third and fourth family (v5.22.0) test ideas that are about WHERE price just took out liquidity or WHEN
+the market is active, not about the trend:
+
+  * sweep_reclaim - a bar takes out the 30-bar high/low with a long wick and above-average volume, then
+                    closes back inside; the stop sits just beyond the swept extreme (0.4-1.5 ATR away),
+                    target 1.5 / 2.0 / 2.5 ATR;
+  * sweep_fvg     - a sweep of the 30-bar extreme within the last 2 bars, then an impulsive bar away from it
+                    that leaves a fair-value gap (3-bar imbalance), confirmed by the signal bar closing
+                    back beyond the swept level; stop beyond the sweep extreme (0.4-2.5 ATR), same targets;
+  * orb_nyse      - opening-range breakout after the NYSE open (9:30 ET, DST and holidays respected): the
+                    high/low of the first 15 minutes; the first close beyond it within the next hour with
+                    1.2x volume, one trade per day; stop at the opposite side of the range (0.5-3 ATR wide),
+                    target 1R / 1.5R / 2R.
+
+Order book / tape ideas (absorption, icebergs), open-interest squeezes and macro-event trading are NOT
+measurable here: no historical order book, open interest or event calendar is stored.
+
 Costs: every trade pays `fee_pct` (round trip, default the same AUTOTUNE_FEE_PCT the other simulators
 use) plus `slip_pct` per side. Gross and net are both reported, because on 5m the fee is often most of
 the typical move - that ratio (cost vs ATR) is printed too and is the first thing to read.
@@ -46,7 +63,9 @@ good by chance - treat a pass as a candidate for forward testing, not as proof.
 
 import asyncio
 import logging
-from typing import Callable, Dict, List, Optional, Tuple
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -68,14 +87,43 @@ TREND_VARIANTS = ("vwap_pullback", "ema_pullback", "range_break")
 REVERT_VARIANTS = ("vwap_band_fade", "range_fade", "rsi_band_fade")
 REVERT_STOPS: Tuple[float, ...] = (1.0, 1.5, 2.0)   # stop in ATR multiples for the reversion family (target = the mean)
 MIN_TARGET_ATR = 0.6                                 # a reversion target closer than this is skipped
-FAMILIES = ("revert", "trend", "all")
+SWEEP_VARIANTS = ("sweep_reclaim", "sweep_fvg")
+SWEEP_TARGETS: Tuple[float, ...] = (1.5, 2.0, 2.5)  # target in ATR multiples, the stop is the swept extreme
+SESSION_VARIANTS = ("orb_nyse",)
+ORB_TARGETS_R: Tuple[float, ...] = (1.0, 1.5, 2.0)  # target in multiples of the opening-range height
+ORB_RANGE_MIN = 15                                   # minutes of the opening range
+ORB_WINDOW_MIN = 60                                  # minutes after the range in which a breakout is taken
+SWEEP_LOOKBACK = 30
+FAMILIES = ("revert", "trend", "sweep", "session", "all")
 DEFAULT_FAMILY = "revert"                            # the trend family was measured and did not hold (v5.19.0)
+MAKER_FEE_PCT = 0.03                                 # round trip, both legs as maker (Gate USDT futures ~0.015% per side)
 
 
 def variants_for(family: str) -> Tuple[str, ...]:
     if family not in FAMILIES:
         raise ValueError(f"unknown family {family!r} (use one of {', '.join(FAMILIES)})")
-    return {"revert": REVERT_VARIANTS, "trend": TREND_VARIANTS, "all": TREND_VARIANTS + REVERT_VARIANTS}[family]
+    return {"revert": REVERT_VARIANTS, "trend": TREND_VARIANTS, "sweep": SWEEP_VARIANTS, "session": SESSION_VARIANTS,
+            "all": TREND_VARIANTS + REVERT_VARIANTS + SWEEP_VARIANTS + SESSION_VARIANTS}[family]
+
+
+class Signals(NamedTuple):
+    """Entry signals of one variant. `level`: price the trade targets (reversion family); `stop_level`: absolute
+    stop price per signal bar (sweep / session families). Both None when the exits are plain ATR multiples."""
+    long: np.ndarray
+    short: np.ndarray
+    level: Optional[np.ndarray] = None
+    stop_level: Optional[np.ndarray] = None
+
+
+def presets_for(variant: str) -> Tuple[Tuple[Optional[float], Optional[float], Optional[float]], ...]:
+    """(stop ATR, target ATR, target R) combinations to simulate for a variant."""
+    if variant in REVERT_VARIANTS:
+        return tuple((sl, None, None) for sl in REVERT_STOPS)
+    if variant in SWEEP_VARIANTS:
+        return tuple((None, tp, None) for tp in SWEEP_TARGETS)
+    if variant in SESSION_VARIANTS:
+        return tuple((None, None, r) for r in ORB_TARGETS_R)
+    return tuple((sl, tp, None) for sl, tp in EXIT_PRESETS)
 
 
 # ── parsing ───────────────────────────────────────────────────────────
@@ -136,9 +184,9 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ── entry signals (evaluated on bar i's close, the trade enters at bar i+1's open) ──
-def entry_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
-    """(long, short, level): boolean arrays aligned with df, and - for the reversion family - the price level
-    the trade targets (None for the trend family, whose target is an ATR multiple)."""
+def entry_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Signals:
+    """Boolean long / short arrays aligned with df plus, depending on the family, a target level (reversion) or
+    a stop level (sweep / session). See Signals."""
     o, h, l, c = df["open"], df["high"], df["low"], df["close"]
     atr, ema_f, ema_s, vwap = f["atr"], f["ema_f"], f["ema_s"], f["vwap"]
     up = (ema_f > ema_s) & (c > ema_s) & (ema_s > ema_s.shift(5))
@@ -189,18 +237,117 @@ def entry_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Tuple[np.n
         # nothing to earn when the mean is too close
         long_ = long_ & ((level - c) >= MIN_TARGET_ATR * atr)
         short = short & ((c - level) >= MIN_TARGET_ATR * atr)
-        return long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), level.to_numpy(float)
+        return Signals(long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), level.to_numpy(float), None)
+    elif variant in SWEEP_VARIANTS:
+        return _sweep_signals(df, f, variant)
+    elif variant in SESSION_VARIANTS:
+        return _orb_signals(df, f)
     else:
         raise ValueError(f"unknown variant {variant!r}")
-    return long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), None
+    return Signals(long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), None, None)
+
+
+def _sweep_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Signals:
+    o, h, l, c = df["open"], df["high"], df["low"], df["close"]
+    atr = f["atr"]
+    hi = h.rolling(SWEEP_LOOKBACK).max().shift(1)    # the swing extremes as of the bar BEFORE each bar
+    lo = l.rolling(SWEEP_LOOKBACK).min().shift(1)
+    rng = (h - l).replace(0, np.nan)
+    pad = 0.1 * atr
+    if variant == "sweep_reclaim":
+        vol_ok = df["volume"] > 1.3 * f["vol_ma"]
+        big = (h - l) >= 0.8 * atr
+        long_ = (l < lo) & (c > lo) & ((np.minimum(o, c) - l) >= 0.4 * rng) & vol_ok & big & (c > o)
+        short = (h > hi) & (c < hi) & ((h - np.maximum(o, c)) >= 0.4 * rng) & vol_ok & big & (c < o)
+        stop_long, stop_short = l - pad, h + pad
+        max_stop = 1.5
+    else:  # sweep_fvg: sweep at bar i-1 or i-2, an impulsive bar leaves a gap, bar i confirms beyond the swept level
+        sweep_dn, sweep_up = (l < lo), (h > hi)
+        s1d, s2d, s1u, s2u = (x.fillna(False).astype(bool) for x in
+                              (sweep_dn.shift(1), sweep_dn.shift(2), sweep_up.shift(1), sweep_up.shift(2)))
+        lvl_dn = lo.shift(1).where(s1d, lo.shift(2))        # the level that was swept (most recent sweep)
+        lvl_up = hi.shift(1).where(s1u, hi.shift(2))
+        ext_dn = np.fmin(l.shift(1).where(s1d), l.shift(2).where(s2d))   # lowest low of the sweep bar(s)
+        ext_up = np.fmax(h.shift(1).where(s1u), h.shift(2).where(s2u))
+        imp_up = (c.shift(1) - o.shift(1)) >= 0.6 * atr
+        imp_dn = (o.shift(1) - c.shift(1)) >= 0.6 * atr
+        long_ = (s1d | s2d) & imp_up & (l > h.shift(2)) & (c > lvl_dn) & (c > o)
+        short = (s1u | s2u) & imp_dn & (h < l.shift(2)) & (c < lvl_up) & (c < o)
+        stop_long, stop_short = ext_dn - pad, ext_up + pad
+        max_stop = 2.5
+    # stop distance measured from the signal close (the entry is the next open): 0.4 .. max_stop ATR
+    d_long, d_short = (c - stop_long), (stop_short - c)
+    long_ = long_ & (d_long >= 0.4 * atr) & (d_long <= max_stop * atr)
+    short = short & (d_short >= 0.4 * atr) & (d_short <= max_stop * atr)
+    stop_level = np.where(long_, stop_long, np.where(short, stop_short, np.nan))
+    return Signals(long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), None, np.asarray(stop_level, float))
+
+
+_NY = ZoneInfo("America/New_York")
+
+
+def _nyse_trading_day(d: date) -> bool:
+    if d.weekday() >= 5:
+        return False
+    try:
+        import market_hours
+        return market_hours._holiday_name(d) is None
+    except Exception:  # calendar library missing: weekdays only
+        return True
+
+
+def _orb_signals(df: pd.DataFrame, f: pd.DataFrame) -> Signals:
+    ts = df["timestamp"].to_numpy(np.int64)
+    n = len(df)
+    long_, short = np.zeros(n, bool), np.zeros(n, bool)
+    stop_level = np.full(n, np.nan)
+    if n < 3:
+        return Signals(long_, short, None, stop_level)
+    tf_ms = int(np.median(np.diff(ts[: min(n, 500)])))
+    cl, hi, lo = df["close"].to_numpy(float), df["high"].to_numpy(float), df["low"].to_numpy(float)
+    vol, vol_ma, atr = df["volume"].to_numpy(float), f["vol_ma"].to_numpy(float), f["atr"].to_numpy(float)
+    d0 = (datetime.fromtimestamp(ts[0] / 1000, timezone.utc) - timedelta(days=1)).astimezone(_NY).date()
+    d1 = (datetime.fromtimestamp(ts[-1] / 1000, timezone.utc) + timedelta(days=1)).astimezone(_NY).date()
+    day = d0
+    while day <= d1:
+        if _nyse_trading_day(day):
+            open_ms = int(datetime(day.year, day.month, day.day, 9, 30, tzinfo=_NY).astimezone(timezone.utc).timestamp() * 1000)
+            range_end = open_ms + ORB_RANGE_MIN * 60_000
+            a = int(np.searchsorted(ts, open_ms, "left"))
+            b = int(np.searchsorted(ts, range_end - tf_ms + 1, "left"))     # bars that OPEN before range_end - tf
+            # the range needs every bar of its 15 minutes
+            if (a < n and ts[a] == open_ms and b - a >= max(1, ORB_RANGE_MIN * 60_000 // tf_ms) and b < n
+                    and ts[b - 1] + tf_ms <= range_end + 1):
+                rh, rl = float(hi[a:b].max()), float(lo[a:b].min())
+                w_end = int(np.searchsorted(ts, range_end + ORB_WINDOW_MIN * 60_000, "left"))
+                for i in range(b, min(w_end, n)):
+                    if ts[i] < range_end:
+                        continue
+                    if not (np.isfinite(vol_ma[i]) and vol[i] > 1.2 * vol_ma[i] and np.isfinite(atr[i]) and atr[i] > 0):
+                        continue
+                    side = 1 if cl[i] > rh else (-1 if cl[i] < rl else 0)
+                    if side == 0:
+                        continue
+                    height = rh - rl
+                    stop = rl if side == 1 else rh
+                    dist = (cl[i] - stop) * side
+                    if 0.5 * atr[i] <= dist <= 3.0 * atr[i] and height > 0:
+                        (long_ if side == 1 else short)[i] = True
+                        stop_level[i] = stop
+                    break                                   # one breakout attempt per day, taken or filtered
+        day += timedelta(days=1)
+    return Signals(long_, short, None, stop_level)
 
 
 # ── trade simulation ──────────────────────────────────────────────────
 def simulate(df: pd.DataFrame, f: pd.DataFrame, long_sig: np.ndarray, short_sig: np.ndarray,
-             sl_atr: float, tp_atr: Optional[float], max_hold: int = MAX_HOLD_BARS,
-             level: Optional[np.ndarray] = None) -> List[Dict]:
-    """With `level` (reversion family) the target is level[signal bar], tp_atr is ignored. One position at a time. Returns [{"idx", "side", "exit", "bars", "gross_pct"}] where idx is the
-    entry bar. Costs are NOT included (see net_pnls). Stop wins a bar in which both levels are inside."""
+             sl_atr: Optional[float], tp_atr: Optional[float], max_hold: int = MAX_HOLD_BARS,
+             level: Optional[np.ndarray] = None, stop_level: Optional[np.ndarray] = None,
+             tp_r: Optional[float] = None) -> List[Dict]:
+    """Exits: the stop is stop_level[signal bar] when given, else sl_atr x ATR; the target is level[signal bar]
+    (reversion), else tp_r x the stop distance, else tp_atr x ATR. One position at a time. Returns
+    [{"idx", "side", "exit", "bars", "gross_pct"}] where idx is the entry bar. Costs are NOT included (see
+    net_pnls). Stop wins a bar in which both levels are inside."""
     o = df["open"].to_numpy(float)
     h = df["high"].to_numpy(float)
     l = df["low"].to_numpy(float)
@@ -216,9 +363,21 @@ def simulate(df: pd.DataFrame, f: pd.DataFrame, long_sig: np.ndarray, short_sig:
             continue
         entry_i = i + 1
         entry = o[entry_i]
-        risk = sl_atr * atr[i]
-        sl = entry - side * risk
-        tp = entry + side * tp_atr * atr[i] if level is None else level[i]
+        if stop_level is not None:
+            sl = stop_level[i]
+            if not np.isfinite(sl) or side * (entry - sl) <= 0:
+                i += 1  # the open already gapped through the stop
+                continue
+            risk = abs(entry - sl)
+        else:
+            risk = sl_atr * atr[i]
+            sl = entry - side * risk
+        if level is not None:
+            tp = level[i]
+        elif tp_r is not None:
+            tp = entry + side * tp_r * risk
+        else:
+            tp = entry + side * tp_atr * atr[i]
         if not np.isfinite(tp) or side * (tp - entry) <= 0:
             i += 1  # the open already ran past the target: nothing left to trade
             continue
@@ -278,15 +437,14 @@ def analyse_pair(df: pd.DataFrame, cost_pct: float, train_fraction: float, famil
     atr_pct = float((f["atr"] / df["close"] * 100.0).iloc[WARMUP_BARS:].median())
     rows: List[Dict] = []
     for variant in variants_for(family):
-        long_sig, short_sig, level = entry_signals(df, f, variant)
-        presets = EXIT_PRESETS if level is None else tuple((sl, None) for sl in REVERT_STOPS)
-        for sl_atr, tp_atr in presets:
-            trades = simulate(df, f, long_sig, short_sig, sl_atr, tp_atr, level=level)
+        sig = entry_signals(df, f, variant)
+        for sl_atr, tp_atr, tp_r in presets_for(variant):
+            trades = simulate(df, f, sig.long, sig.short, sl_atr, tp_atr, level=sig.level, stop_level=sig.stop_level, tp_r=tp_r)
             early = [t for t in trades if t["idx"] < cutoff]
             late = [t for t in trades if t["idx"] >= cutoff]
             es, ls = window_stats(early, cost_pct), window_stats(late, cost_pct)
             rows.append({
-                "variant": variant, "sl_atr": sl_atr, "tp_atr": tp_atr,
+                "variant": variant, "sl_atr": sl_atr, "tp_atr": tp_atr, "tp_r": tp_r,
                 "total": window_stats(trades, cost_pct), "early": es, "late": ls,
                 "long_avg": round(float(np.mean(net_pnls([t for t in trades if t["side"] == "long"], cost_pct))), 4)
                 if any(t["side"] == "long" for t in trades) else None,
@@ -300,15 +458,15 @@ def analyse_pair(df: pd.DataFrame, cost_pct: float, train_fraction: float, famil
 
 def cross_consistency(results: Dict[str, Dict[str, Dict]]) -> List[Dict]:
     """Rows that 'hold' on EVERY pair of one timeframe (needs 2+ pairs on that timeframe)."""
-    by_key: Dict[Tuple[str, str, float, Optional[float]], Dict[str, str]] = {}
+    by_key: Dict[Tuple, Dict[str, str]] = {}
     for ticker, per_tf in results.items():
         for tf, r in per_tf.items():
             for row in r["rows"]:
-                by_key.setdefault((tf, row["variant"], row["sl_atr"], row["tp_atr"]), {})[ticker] = row["verdict"]
+                by_key.setdefault((tf, row["variant"], row["sl_atr"], row["tp_atr"], row.get("tp_r")), {})[ticker] = row["verdict"]
     out: List[Dict] = []
-    for (tf, variant, sl_atr, tp_atr), per_pair in by_key.items():
+    for (tf, variant, sl_atr, tp_atr, tp_r), per_pair in by_key.items():
         if len(per_pair) >= 2 and all(v == "holds" for v in per_pair.values()):
-            out.append({"tf": tf, "variant": variant, "sl_atr": sl_atr, "tp_atr": tp_atr, "pairs": sorted(per_pair)})
+            out.append({"tf": tf, "variant": variant, "sl_atr": sl_atr, "tp_atr": tp_atr, "tp_r": tp_r, "pairs": sorted(per_pair)})
     return out
 
 
