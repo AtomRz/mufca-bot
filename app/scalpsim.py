@@ -21,6 +21,19 @@ each combined with three exit presets (stop / target in ATR multiples, plus a ti
 a target are both inside one bar the STOP is assumed to hit first (pessimistic: from a 5m bar alone
 we cannot know the order, so the result is never flattered).
 
+A second family (v5.20.0) fades extremes instead of following the trend, only in a flat market
+(EMA50 moved less than 1.5 ATR over the last 20 bars), with the target at the level price is expected
+to revert to (the stop is still an ATR multiple, from the entry):
+
+  * vwap_band_fade - price touches the daily VWAP -2 / +2 sigma band (volume-weighted, not in the
+                     first 4 hours of the UTC day) and closes back inside with a confirming candle;
+                     target = VWAP;
+  * range_fade     - a sweep beyond the previous 48-bar extreme that closes back inside, in a range
+                     2-6 ATR wide; target = the middle of the range;
+  * rsi_band_fade  - close beyond the 20-bar Bollinger band (2.5 sigma) with RSI(5) below 15 / above 85;
+                     target = the 20-bar mean.
+Trades whose target is closer than 0.6 ATR are not taken (there is nothing to earn after costs).
+
 Costs: every trade pays `fee_pct` (round trip, default the same AUTOTUNE_FEE_PCT the other simulators
 use) plus `slip_pct` per side. Gross and net are both reported, because on 5m the fee is often most of
 the typical move - that ratio (cost vs ATR) is printed too and is the first thing to read.
@@ -51,7 +64,18 @@ MIN_TRADES_PER_WINDOW = 20       # fewer trades than this in a window = "thin", 
 WARMUP_BARS = 60
 MAX_HOLD_BARS = 30               # time stop: close at the close of the 30th bar
 EXIT_PRESETS: Tuple[Tuple[float, float], ...] = ((1.0, 1.5), (1.0, 1.0), (1.5, 2.5))  # (stop ATR, target ATR)
-VARIANTS = ("vwap_pullback", "ema_pullback", "range_break")
+TREND_VARIANTS = ("vwap_pullback", "ema_pullback", "range_break")
+REVERT_VARIANTS = ("vwap_band_fade", "range_fade", "rsi_band_fade")
+REVERT_STOPS: Tuple[float, ...] = (1.0, 1.5, 2.0)   # stop in ATR multiples for the reversion family (target = the mean)
+MIN_TARGET_ATR = 0.6                                 # a reversion target closer than this is skipped
+FAMILIES = ("revert", "trend", "all")
+DEFAULT_FAMILY = "revert"                            # the trend family was measured and did not hold (v5.19.0)
+
+
+def variants_for(family: str) -> Tuple[str, ...]:
+    if family not in FAMILIES:
+        raise ValueError(f"unknown family {family!r} (use one of {', '.join(FAMILIES)})")
+    return {"revert": REVERT_VARIANTS, "trend": TREND_VARIANTS, "all": TREND_VARIANTS + REVERT_VARIANTS}[family]
 
 
 # ── parsing ───────────────────────────────────────────────────────────
@@ -94,12 +118,27 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     f["ema_s"] = df["close"].ewm(span=50, adjust=False).mean()
     f["vwap"] = _daily_vwap(df)
     f["vol_ma"] = df["volume"].rolling(20, min_periods=20).mean()
+    # volume-weighted standard deviation around the daily VWAP: sqrt(E[p^2] - E[p]^2)
+    typical = (df["high"] + df["low"] + df["close"]) / 3.0
+    day = (df["timestamp"] // 86_400_000).astype("int64")
+    pv2 = (typical * typical * df["volume"]).groupby(day).cumsum()
+    vol = df["volume"].groupby(day).cumsum().replace(0, np.nan)
+    f["vwap_sd"] = np.sqrt(((pv2 / vol) - f["vwap"] ** 2).clip(lower=0))
+    f["day_ms"] = df["timestamp"] % 86_400_000
+    f["bb_mid"] = df["close"].rolling(20, min_periods=20).mean()
+    f["bb_sd"] = df["close"].rolling(20, min_periods=20).std(ddof=0)
+    d = df["close"].diff()
+    up_avg = d.clip(lower=0).ewm(alpha=1.0 / 5, adjust=False, min_periods=5).mean()
+    dn_avg = (-d.clip(upper=0)).ewm(alpha=1.0 / 5, adjust=False, min_periods=5).mean()
+    f["rsi5"] = 100.0 - 100.0 / (1.0 + up_avg / dn_avg.replace(0, np.nan))
+    f["flat"] = (f["ema_s"] - f["ema_s"].shift(20)).abs() < 1.5 * f["atr"]
     return f
 
 
 # ── entry signals (evaluated on bar i's close, the trade enters at bar i+1's open) ──
-def entry_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Tuple[np.ndarray, np.ndarray]:
-    """(long, short) boolean arrays aligned with df."""
+def entry_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
+    """(long, short, level): boolean arrays aligned with df, and - for the reversion family - the price level
+    the trade targets (None for the trend family, whose target is an ATR multiple)."""
     o, h, l, c = df["open"], df["high"], df["low"], df["close"]
     atr, ema_f, ema_s, vwap = f["atr"], f["ema_f"], f["ema_s"], f["vwap"]
     up = (ema_f > ema_s) & (c > ema_s) & (ema_s > ema_s.shift(5))
@@ -124,15 +163,43 @@ def entry_signals(df: pd.DataFrame, f: pd.DataFrame, variant: str) -> Tuple[np.n
         size_ok = (h - l) >= 0.8 * atr
         long_ = up & (c > hi20) & vol_ok & size_ok & bull
         short = down & (c < lo20) & vol_ok & size_ok & bear
+    elif variant in REVERT_VARIANTS:
+        flat = f["flat"]
+        if variant == "vwap_band_fade":
+            sd = f["vwap_sd"]
+            lo_band, hi_band = vwap - 2.0 * sd, vwap + 2.0 * sd
+            late = f["day_ms"] >= 4 * 3_600_000
+            level = vwap
+            long_ = flat & late & (l <= lo_band) & (c > lo_band) & bull
+            short = flat & late & (h >= hi_band) & (c < hi_band) & bear
+        elif variant == "range_fade":
+            hi48 = h.rolling(48).max().shift(1)
+            lo48 = l.rolling(48).min().shift(1)
+            wide = (hi48 - lo48)
+            ranged = (wide >= 2 * atr) & (wide <= 6 * atr)
+            level = (hi48 + lo48) / 2.0
+            long_ = flat & ranged & (l < lo48) & (c > lo48) & bull
+            short = flat & ranged & (h > hi48) & (c < hi48) & bear
+        else:  # rsi_band_fade
+            lo_band = f["bb_mid"] - 2.5 * f["bb_sd"]
+            hi_band = f["bb_mid"] + 2.5 * f["bb_sd"]
+            level = f["bb_mid"]
+            long_ = flat & (c < lo_band) & (f["rsi5"] < 15)
+            short = flat & (c > hi_band) & (f["rsi5"] > 85)
+        # nothing to earn when the mean is too close
+        long_ = long_ & ((level - c) >= MIN_TARGET_ATR * atr)
+        short = short & ((c - level) >= MIN_TARGET_ATR * atr)
+        return long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), level.to_numpy(float)
     else:
         raise ValueError(f"unknown variant {variant!r}")
-    return long_.fillna(False).to_numpy(), short.fillna(False).to_numpy()
+    return long_.fillna(False).to_numpy(), short.fillna(False).to_numpy(), None
 
 
 # ── trade simulation ──────────────────────────────────────────────────
 def simulate(df: pd.DataFrame, f: pd.DataFrame, long_sig: np.ndarray, short_sig: np.ndarray,
-             sl_atr: float, tp_atr: float, max_hold: int = MAX_HOLD_BARS) -> List[Dict]:
-    """One position at a time. Returns [{"idx", "side", "exit", "bars", "gross_pct"}] where idx is the
+             sl_atr: float, tp_atr: Optional[float], max_hold: int = MAX_HOLD_BARS,
+             level: Optional[np.ndarray] = None) -> List[Dict]:
+    """With `level` (reversion family) the target is level[signal bar], tp_atr is ignored. One position at a time. Returns [{"idx", "side", "exit", "bars", "gross_pct"}] where idx is the
     entry bar. Costs are NOT included (see net_pnls). Stop wins a bar in which both levels are inside."""
     o = df["open"].to_numpy(float)
     h = df["high"].to_numpy(float)
@@ -151,7 +218,10 @@ def simulate(df: pd.DataFrame, f: pd.DataFrame, long_sig: np.ndarray, short_sig:
         entry = o[entry_i]
         risk = sl_atr * atr[i]
         sl = entry - side * risk
-        tp = entry + side * tp_atr * atr[i]
+        tp = entry + side * tp_atr * atr[i] if level is None else level[i]
+        if not np.isfinite(tp) or side * (tp - entry) <= 0:
+            i += 1  # the open already ran past the target: nothing left to trade
+            continue
         exit_px, exit_type, j = c[min(entry_i + max_hold - 1, n - 1)], "time", min(entry_i + max_hold - 1, n - 1)
         for k in range(entry_i, min(entry_i + max_hold, n)):
             hit_sl = l[k] <= sl if side == 1 else h[k] >= sl
@@ -199,7 +269,7 @@ def verdict(early: Dict, late: Dict) -> str:
     return "mixed"
 
 
-def analyse_pair(df: pd.DataFrame, cost_pct: float, train_fraction: float) -> Dict:
+def analyse_pair(df: pd.DataFrame, cost_pct: float, train_fraction: float, family: str = DEFAULT_FAMILY) -> Dict:
     """All variant x exit-preset rows for one pair/timeframe. Pure function of its arguments."""
     f = build_features(df)
     n = len(df)
@@ -207,10 +277,11 @@ def analyse_pair(df: pd.DataFrame, cost_pct: float, train_fraction: float) -> Di
     cutoff = first_idx + int((last_idx - first_idx) * train_fraction)
     atr_pct = float((f["atr"] / df["close"] * 100.0).iloc[WARMUP_BARS:].median())
     rows: List[Dict] = []
-    for variant in VARIANTS:
-        long_sig, short_sig = entry_signals(df, f, variant)
-        for sl_atr, tp_atr in EXIT_PRESETS:
-            trades = simulate(df, f, long_sig, short_sig, sl_atr, tp_atr)
+    for variant in variants_for(family):
+        long_sig, short_sig, level = entry_signals(df, f, variant)
+        presets = EXIT_PRESETS if level is None else tuple((sl, None) for sl in REVERT_STOPS)
+        for sl_atr, tp_atr in presets:
+            trades = simulate(df, f, long_sig, short_sig, sl_atr, tp_atr, level=level)
             early = [t for t in trades if t["idx"] < cutoff]
             late = [t for t in trades if t["idx"] >= cutoff]
             es, ls = window_stats(early, cost_pct), window_stats(late, cost_pct)
@@ -229,7 +300,7 @@ def analyse_pair(df: pd.DataFrame, cost_pct: float, train_fraction: float) -> Di
 
 def cross_consistency(results: Dict[str, Dict[str, Dict]]) -> List[Dict]:
     """Rows that 'hold' on EVERY pair of one timeframe (needs 2+ pairs on that timeframe)."""
-    by_key: Dict[Tuple[str, str, float, float], Dict[str, str]] = {}
+    by_key: Dict[Tuple[str, str, float, Optional[float]], Dict[str, str]] = {}
     for ticker, per_tf in results.items():
         for tf, r in per_tf.items():
             for row in r["rows"]:
@@ -244,9 +315,11 @@ def cross_consistency(results: Dict[str, Dict[str, Dict]]) -> List[Dict]:
 # ── the run (Discord + web share it) ──────────────────────────────────
 async def run_scalpsim(exchange, tickers: List[str], tfs: List[str], num_bars: int = 9900,
                        progress: Optional[Callable[[int, int, str], None]] = None,
-                       fee_pct: Optional[float] = None, slip_pct: Optional[float] = None) -> Dict:
-    """Dry run, measurement only. Returns {"fee_pct","slip_pct","cost_pct","train_fraction","bar_coverage",
+                       fee_pct: Optional[float] = None, slip_pct: Optional[float] = None,
+                       family: str = DEFAULT_FAMILY) -> Dict:
+    """Dry run, measurement only. Returns {"fee_pct","slip_pct","cost_pct","train_fraction","family","bar_coverage",
     "skipped","results": {ticker: {tf: analyse_pair(...)}}, "consistent": [...]}."""
+    variants_for(family)  # validates the name early
     fee = _cfg.AUTOTUNE_FEE_PCT if fee_pct is None else float(fee_pct)
     slip = DEFAULT_SLIP_PCT if slip_pct is None else float(slip_pct)
     cost = fee + 2.0 * slip
@@ -275,7 +348,7 @@ async def run_scalpsim(exchange, tickers: List[str], tfs: List[str], num_bars: i
                 continue
             df = parse_ohlcv(bars).dropna().reset_index(drop=True)
             try:
-                r = await asyncio.to_thread(analyse_pair, df, cost, train)
+                r = await asyncio.to_thread(analyse_pair, df, cost, train, family)
             except Exception as e:
                 logger.error(f"run_scalpsim: analysis error for {t} {tf}: {e}", exc_info=True)
                 skipped.append({"ticker": t, "tf": tf, "reason": f"analysis failed: {e}"})
@@ -284,6 +357,6 @@ async def run_scalpsim(exchange, tickers: List[str], tfs: List[str], num_bars: i
             results.setdefault(t, {})[tf] = r
             done += 1
             _sig._report_progress(progress, done, total, f"finished {t} {tf}")
-    return {"fee_pct": fee, "slip_pct": slip, "cost_pct": round(cost, 4), "train_fraction": train,
+    return {"fee_pct": fee, "slip_pct": slip, "cost_pct": round(cost, 4), "train_fraction": train, "family": family,
             "bar_coverage": bar_coverage, "skipped": skipped, "results": results,
             "consistent": cross_consistency(results)}
