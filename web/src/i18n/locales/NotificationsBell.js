@@ -1,6 +1,11 @@
 // Translations for NotificationsBell.jsx (bell + toasts).
 export default {
   ru: {
+    'Testnet opened: {pair} {side}': 'Тестнет открыта: {pair} {side}',
+    'Testnet TP1: {pair} {side}': 'Тестнет TP1: {pair} {side}',
+    'Testnet closed: {pair} {side}': 'Тестнет закрыта: {pair} {side}',
+    'Testnet skipped: {pair} {side}': 'Тестнет пропущена: {pair} {side}',
+    'Testnet error: {pair} {side}': 'Тестнет ошибка: {pair} {side}',
     'Notifications': 'Уведомления',
     'No events yet': 'Событий пока нет',
     'just now': 'только что',
@@ -24,6 +29,11 @@ export default {
     'History backup failed': 'Не удался бэкап истории',
   },
   ka: {
+    'Testnet opened: {pair} {side}': 'ტესტნეტი გახსნილია: {pair} {side}',
+    'Testnet TP1: {pair} {side}': 'ტესტნეტი TP1: {pair} {side}',
+    'Testnet closed: {pair} {side}': 'ტესტნეტი დახურულია: {pair} {side}',
+    'Testnet skipped: {pair} {side}': 'ტესტნეტი გამოტოვებულია: {pair} {side}',
+    'Testnet error: {pair} {side}': 'ტესტნეტი შეცდომა: {pair} {side}',
     'Notifications': 'შეტყობინებები',
     'No events yet': 'მოვლენები ჯერ არ არის',
     'just now': 'ახლახან',

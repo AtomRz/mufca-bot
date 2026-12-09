@@ -1,4 +1,4 @@
-# MUFCA Bot [AtomDC] v5.20.0
+# MUFCA Bot [AtomDC] v5.21.0
 
 A Discord trading signal bot for Gate.io (Spot & Futures). Scans BTC/USDT and ETH/USDT (and any custom pairs) across 1h and 4h timeframes, fires signals with adaptive TP/SL, and tracks trade outcomes.
 
@@ -116,6 +116,7 @@ mufca-bot/
 │   ├── onchain.py            # Etherscan + CoinGecko on-chain bias
 │   ├── derivatives.py         # Gate.io funding rate + open interest bias (futures only)
 │   ├── spread.py              # Order book spread collection + live liquidity gate (spot & futures)
+│   ├── testnet_trader.py      # Gate.io testnet mirror of the bot's trades (header switch, !testnet) — demo money only
 │   ├── scalpsim.py            # 5m/15m scalping check after costs (!scalpsim, /api/scalpsim) — measurement only
 │   ├── walk_forward.py        # Rolling walk-forward check of the filter tuner + audit of pinned filter sets (!walkfwd, /api/walkfwd)
 │   ├── smc.py                 # Smart Money Concepts: the !smcsim event study (sweeps, BOS/CHoCH, FVG vs. any-bar baseline) and the chart overlay of BOS/CHoCH lines and open FVGs; research / visual only
@@ -360,6 +361,7 @@ Dry-run — replay real historical OHLCV instead of waiting on live signals to a
 | `!filtersim [pair] [tf] [bars]` | Filter ablation on real historical data (dry-run): live setup vs each filter flipped one at a time, trend cluster off, all off; plus a baseline funnel |
 | `!smcsim [pair] [tf] [bars]` | SMC event study on real history (research only, default 6000 bars): sweeps, BOS/CHoCH, FVG, sweep→shift; Δ vs. the any-bar baseline and ±1 ATR race win rate at 6/12/24 bars |
 | `!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert\|trend\|all]` | Scalping check on 5m/15m (also Lab → "Scalping check", `POST /api/scalpsim`, `scalpsim.py`), net of fee + slippage, older 60% vs newest 40%; ✅ only if positive in both windows with enough trades, plus what holds on every pair. Entry at the next bar's open, one position at a time, stop wins a bar that holds both levels, time stop after 30 bars. Two families: **revert** (default, v5.20.0) fades extremes in a flat market with the target at the mean — VWAP ±2σ band (not in the first 4 h of the UTC day), a range-extreme sweep (range 2–6 ATR), RSI(5) beyond the Bollinger 2.5σ band — × three ATR stops; **trend** (v5.19.0: VWAP pullback, EMA20 pullback, range break × three stop/target presets) did not hold on ETH/BTC 5m/15m. Measurement only — no live signal is produced and nothing is applied. Prints the cost-to-ATR ratio first, because on 5m the fee is often most of a typical bar |
+| `!testnet [on\|off\|margin <USDT>\|test\|status]` | Gate.io **TESTNET** (demo money) mirror of the A-/U-track trades (also the header switch + margin field and the web Testnet tab, `/api/testnet`, `testnet_trader.py`). While ON, every trade the bot opens is repeated on the testnet account: market entry with `margin × recommended leverage`, an exchange-side stop, half of the contracts at TP1, the rest at TP2, the stop is re-placed at the `TP1_SL_MODE` level after TP1 fills; the mirror closes when the model closes. OFF stops new testnet trades only (open ones are still managed). One testnet position per ticker; stale or too-small signals are recorded as skipped. The client is sandbox-only and refuses to run if any endpoint is not a testnet one. Needs `GATE_TESTNET_KEY` / `GATE_TESTNET_SECRET` in `.env` (perpetual futures read+write key from testnet.gate.com, no withdrawals). Testnet fills are not real-market fills |
 | `!filterstats [pair] [tf]` / `!filterstats reset` | Live filter funnel: raw triggers, how many passed, which filters rejected the rest (counting only) |
 
 Both run as a **background job on all CPU cores** (see `SIM_WORKERS` in `.env.example`) and only one simulation runs at a time — a second request is refused until the first finishes. The bot posts a progress line about every 90 s. Worker processes run at lower priority, so the live scanner is not starved.
