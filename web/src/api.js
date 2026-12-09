@@ -111,6 +111,10 @@ export const api = {
     request('/api/config/htf', { method: 'POST', body: JSON.stringify({ htf, tf }) }),
   setTp1SlMode: (tp1SlMode) =>
     request('/api/config/tp1-sl-mode', { method: 'POST', body: JSON.stringify({ tp1_sl_mode: tp1SlMode }) }),
+  getTestnet: () => request('/api/testnet'),
+  testTestnet: () => request('/api/testnet/test', { method: 'POST' }),
+  setTestnetTrading: (changes) =>
+    request('/api/config/testnet-trading', { method: 'POST', body: JSON.stringify(changes) }),
   setIntrabarCheck: (enabled) =>
     request('/api/config/intrabar-check', { method: 'POST', body: JSON.stringify({ enabled }) }),
   getAiStats: (origin = 'live') => request(`/api/ai/stats?origin=${origin}`),

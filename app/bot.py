@@ -30,6 +30,7 @@ import spread
 import shock_guard
 import history_backup
 import ai_filter
+import testnet_trader
 from state import load_signals_history, load_bot_state, save_bot_state, reconcile_orphaned_signals, set_signal_ai
 
 logger = logging.getLogger(__name__)
@@ -713,6 +714,42 @@ async def _notify_web(kind: str, ticker: Optional[str] = None, tf: Optional[str]
         logger.warning(f"[NOTIF] could not record a {kind} notification: {e}")
 
 
+async def _announce_testnet(channel, ticker: str, tf: str, events: list) -> None:
+    """Discord + web bell messages for what the testnet mirror just did. Never raises."""
+    for ev in events or []:
+        try:
+            rec = ev["rec"]
+            kind = ev["kind"]
+            track = rec.get("track")
+            label = _cfg.TRACK_LABELS.get(track, track)
+            head = f"🧪 **Testnet [{label}-track]** `{ticker}` `{tf}` {str(rec.get('side', '')).upper()}"
+            if kind == "opened":
+                text = (f"{head} opened: {rec['contracts']:g} contracts, {rec['lev']}x, margin {rec['margin_usdt']:g} USDT, "
+                        f"fill {format_price(rec['entry_fill'])} | SL {format_price(rec['sl'])} TP1 {format_price(rec['tp1'])} TP2 {format_price(rec['tp2'])}")
+            elif kind == "tp1":
+                text = f"{head} TP1 filled, stop moved to {format_price(rec['sl_current'])}"
+            elif kind == "closed":
+                pnl = rec.get("pnl_usdt")
+                text = f"{head} closed ({rec.get('result')}): " + (f"**{pnl:+.2f} USDT**" if pnl is not None else "result not computed")
+            elif kind == "skipped":
+                text = f"{head} skipped: {rec.get('note')}"
+            else:
+                text = f"{head} ERROR: {rec.get('note')}"
+            logger.info(f"[TESTNET] {ticker} {tf} {track} {kind}: {rec.get('note') or rec.get('result') or ''}")
+            if _cfg.DISCORD_NOTIFICATIONS_ENABLED and channel is not None:
+                try:
+                    await channel.send(text)
+                except Exception as discord_err:
+                    logger.error(f"[DISCORD] testnet message failed: {discord_err}")
+            await _notify_web("testnet_trade", ticker, tf, rec.get("side"), track, event=kind, result=rec.get("result"),
+                              pnl_usdt=rec.get("pnl_usdt"), note=rec.get("note"), contracts=rec.get("contracts"),
+                              lev=rec.get("lev"), margin_usdt=rec.get("margin_usdt"))
+            from web_api import broadcast_event
+            await broadcast_event({"type": "testnet_trade", "event": kind, "ticker": ticker, "tf": tf, "track": track})
+        except Exception as e:
+            logger.warning(f"[TESTNET] announce failed: {e}")
+
+
 async def _candles_alert(kind: str, **data) -> None:
     """Collector problems -> the web notification bell (no Discord noise)."""
     await _notify_web(kind, **data)
@@ -1264,6 +1301,11 @@ async def market_scanner():
                             close_trade(st, sl, "sl", ticker, tf, track,
                                         close_time_ms=_cooldown_anchor_ms(exchange, trade, tf))
                         logger.info(f"[LIVE-SL] {ticker} {tf} {track.upper()}-track | pre-TP1 SL hit @ live={current_price} (sl={sl})")
+
+                # 🧪 Testnet mirror (Gate demo trading, header switch). Runs AFTER every model
+                # open/TP1/close above, so it sees the final state of this scan. sync() never raises.
+                if _cfg.TESTNET_TRADING_ENABLED or testnet_trader.has_open(ticker, tf):
+                    await _announce_testnet(channel, ticker, tf, await testnet_trader.sync(ticker, tf, st))
 
                 await asyncio.sleep(0.5)
             except Exception as e:

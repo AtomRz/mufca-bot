@@ -83,6 +83,7 @@ import spread
 import shock_guard
 import market_hours
 import ai_filter
+import testnet_trader
 import app_version
 import shadow as shadow_mod
 import filter_stats as filter_stats_mod
@@ -1967,6 +1968,9 @@ async def get_config():
         "ut_heikin_ashi": _cfg.UT_HEIKIN_ASHI,
         "tp1_sl_mode": _cfg.TP1_SL_MODE,
         "intrabar_check_enabled": _cfg.INTRABAR_CHECK_ENABLED,
+        "testnet_trading_enabled": _cfg.TESTNET_TRADING_ENABLED,
+        "testnet_margin_usdt": _cfg.TESTNET_MARGIN_USDT,
+        "testnet_has_keys": testnet_trader.has_keys(),
         "ai_filter": _cfg.ai_filter_settings(),
         "ai_timeout_options": list(_cfg.AI_TIMEOUT_OPTIONS),
         "entry_block": dict(_cfg.ENTRY_BLOCK),
@@ -2322,6 +2326,42 @@ async def set_derivatives_interval(body: DerivativesIntervalIn):
     _cfg.save_derivatives_interval(body.seconds)
     await broadcast_event({"type": "config_changed", "key": "derivatives_interval_seconds", "value": _cfg.DERIVATIVES_CACHE_TTL})
     return {"derivatives_interval_seconds": _cfg.DERIVATIVES_CACHE_TTL, "changed": True}
+
+
+class TestnetTradingIn(BaseModel):
+    enabled: Optional[bool] = None
+    margin_usdt: Optional[float] = Field(None, ge=_cfg.TESTNET_MARGIN_MIN, le=_cfg.TESTNET_MARGIN_MAX)
+
+
+@app.get("/api/testnet")
+async def get_testnet():
+    """Header switch state, margin per trade, totals and the latest mirrored testnet trades (Testnet tab)."""
+    return {**testnet_trader.status(), "records": testnet_trader.list_records(100)}
+
+
+@app.post("/api/config/testnet-trading")
+async def set_testnet_trading(body: TestnetTradingIn):
+    """Header switch + margin per trade for the Gate TESTNET mirror (see testnet_trader.py). Turning it ON
+    needs the testnet keys in the container environment. OFF stops NEW testnet trades only; open ones are
+    still managed until they close. The leverage is always the one the signal recommends."""
+    enabled = _cfg.TESTNET_TRADING_ENABLED if body.enabled is None else body.enabled
+    margin = _cfg.TESTNET_MARGIN_USDT if body.margin_usdt is None else float(body.margin_usdt)
+    if enabled and not testnet_trader.has_keys():
+        raise HTTPException(409, f"{testnet_trader.ENV_KEY} / {testnet_trader.ENV_SECRET} are not set in the container environment")
+    changed = (enabled != _cfg.TESTNET_TRADING_ENABLED) or (margin != _cfg.TESTNET_MARGIN_USDT)
+    if changed:
+        _cfg.TESTNET_TRADING_ENABLED = enabled
+        _cfg.TESTNET_MARGIN_USDT = margin
+        _cfg.save_testnet_trading(enabled, margin)
+        logger.info(f"[TESTNET] trading {'ON' if enabled else 'OFF'}, margin {margin:g} USDT per trade")
+        await broadcast_event({"type": "config_changed", "key": "testnet_trading", "value": {"enabled": enabled, "margin_usdt": margin}})
+    return {"testnet_trading_enabled": enabled, "testnet_margin_usdt": margin, "changed": changed}
+
+
+@app.post("/api/testnet/test")
+async def test_testnet():
+    """Checks the testnet keys: endpoint, free balance, contract sizes and minimums. Places no order."""
+    return await testnet_trader.test_connection()
 
 
 class IntrabarCheckIn(BaseModel):

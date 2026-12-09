@@ -1176,6 +1176,31 @@ def save_intrabar_check(enabled: bool):
 INTRABAR_CHECK_ENABLED = load_intrabar_check()
 
 # =====================================================================
+# 🧪  TESTNET AUTO-TRADING (Gate.io demo trading only)
+# =====================================================================
+# When ON, testnet_trader.py mirrors every A-/U-track trade the bot opens on the Gate.io
+# TESTNET (api-testnet.gateapi.io, demo money): market entry, exchange-side stop, 50% at TP1,
+# the rest at TP2, stop moved after TP1. The leverage is the one the signal recommends.
+# It never touches the real exchange: the client is built in sandbox mode and refuses to run
+# if the futures URL is not a testnet one. Keys come from the container environment
+# (GATE_TESTNET_KEY / GATE_TESTNET_SECRET), never from a file.
+#   enabled     - the header switch; OFF = no NEW testnet trades (open ones keep being managed)
+#   margin_usdt - margin put into EACH testnet trade; the position size is margin x leverage
+TESTNET_TRADING_FILE = os.path.join(DATA_DIR, "testnet_trading.json")
+TESTNET_MARGIN_MIN = 1.0
+TESTNET_MARGIN_MAX = 100000.0
+
+def load_testnet_trading() -> dict:
+    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "margin_usdt": 100.0})
+
+def save_testnet_trading(enabled: bool, margin_usdt: float):
+    safe_json_save(TESTNET_TRADING_FILE, {"enabled": bool(enabled), "margin_usdt": float(margin_usdt)})
+
+_testnet_cfg = load_testnet_trading()
+TESTNET_TRADING_ENABLED = _testnet_cfg["enabled"]
+TESTNET_MARGIN_USDT = min(max(float(_testnet_cfg["margin_usdt"]), TESTNET_MARGIN_MIN), TESTNET_MARGIN_MAX)
+
+# =====================================================================
 # 🤖  AI VERDICT (Gemini second opinion — INFORMATIONAL ONLY)
 # =====================================================================
 # After a signal has been opened and its notifications are out, a background

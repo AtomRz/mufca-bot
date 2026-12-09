@@ -346,7 +346,7 @@ def kv_exists(name: str) -> bool:
 # Signals opening, TP1 hits, closed trades and market alerts, kept on the server so every
 # device sees the same list (the web dashboard's bell). Only the newest NOTIF_KEEP survive.
 NOTIF_KINDS = ("signal", "tp1_hit", "trade_closed", "market_shock", "onchain_anomaly",
-               "ai_reject", "ai_verdict", "collector_stalled", "candle_gaps", "backup_failed")
+               "ai_reject", "ai_verdict", "collector_stalled", "candle_gaps", "backup_failed", "testnet_trade")
 NOTIF_KEEP = 200
 
 

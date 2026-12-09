@@ -160,6 +160,7 @@ async def help_cmd(ctx):
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
         "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|all]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default) or the trend/pullback ideas, net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
+        "`!testnet [on|off|margin <USDT>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade (leverage = the signal's recommended one), a keys/balance check, totals",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
         "`!pinfilter <pair> <tf> chop=off slope=off` — set filters by hand for one pair/timeframe (`default` removes the pin)",
         "`!filterstats [pair] [tf]` / `!filterstats reset` — live funnel: how many raw signals each filter rejected (counters only)",
@@ -3213,6 +3214,66 @@ async def htfsim_cmd(ctx, *args):
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"htfsim command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Error: {e}")
+
+
+@core.bot.command(name="testnet")
+async def testnet_cmd(ctx, *args):
+    """
+    Gate.io TESTNET mirror of the A-/U-track trades (demo money; see testnet_trader.py). The same switch and
+    margin field as in the web header. The leverage is always the one the signal recommends.
+
+    Usage: !testnet                 - status and totals
+           !testnet on | off        - the switch (off stops NEW testnet trades; open ones are still managed)
+           !testnet margin 200      - margin per trade in USDT (1..100000)
+           !testnet test            - checks the keys and shows the testnet balance, places no order
+    """
+    import testnet_trader
+    from web_api import broadcast_event
+    sub = (args[0].lower() if args else "status")
+    try:
+        if sub in ("on", "off"):
+            if sub == "on" and not testnet_trader.has_keys():
+                await ctx.send(f"❌ {testnet_trader.ENV_KEY} / {testnet_trader.ENV_SECRET} are not set in the container environment.")
+                return
+            _cfg.TESTNET_TRADING_ENABLED = (sub == "on")
+            _cfg.save_testnet_trading(_cfg.TESTNET_TRADING_ENABLED, _cfg.TESTNET_MARGIN_USDT)
+            await broadcast_event({"type": "config_changed", "key": "testnet_trading",
+                                   "value": {"enabled": _cfg.TESTNET_TRADING_ENABLED, "margin_usdt": _cfg.TESTNET_MARGIN_USDT}})
+            await ctx.send(f"🧪 Testnet trading **{sub.upper()}** (margin {_cfg.TESTNET_MARGIN_USDT:g} USDT per trade).")
+            return
+        if sub == "margin":
+            try:
+                v = float(args[1])
+            except (IndexError, ValueError):
+                await ctx.send("❌ Usage: `!testnet margin 200`")
+                return
+            if not _cfg.TESTNET_MARGIN_MIN <= v <= _cfg.TESTNET_MARGIN_MAX:
+                await ctx.send(f"❌ Margin must be {_cfg.TESTNET_MARGIN_MIN:g}..{_cfg.TESTNET_MARGIN_MAX:g} USDT.")
+                return
+            _cfg.TESTNET_MARGIN_USDT = v
+            _cfg.save_testnet_trading(_cfg.TESTNET_TRADING_ENABLED, v)
+            await broadcast_event({"type": "config_changed", "key": "testnet_trading",
+                                   "value": {"enabled": _cfg.TESTNET_TRADING_ENABLED, "margin_usdt": v}})
+            await ctx.send(f"🧪 Margin per testnet trade: **{v:g} USDT**.")
+            return
+        if sub == "test":
+            r = await testnet_trader.test_connection()
+            if r.get("ok"):
+                b = r["balance_usdt"]
+                await ctx.send(f"✅ Testnet connection OK ({r['endpoint']}). Balance: free {b['free']} / total {b['total']} USDT.")
+            else:
+                await ctx.send(f"❌ Testnet check failed: {r.get('error')}")
+            return
+        st = testnet_trader.status()
+        sm = st["summary"]
+        wr = "—" if sm["win_rate"] is None else f"{sm['win_rate']:.0%}"
+        await ctx.send(
+            f"🧪 **Testnet trading: {'ON' if st['enabled'] else 'OFF'}** | margin {st['margin_usdt']:g} USDT per trade | "
+            f"keys {'set' if st['has_keys'] else 'NOT set'}\n"
+            f"Closed {sm['closed']} · open {sm['open']} · win rate {wr} · PnL {sm['pnl_usdt']:+.2f} USDT · fees {sm['fees_usdt']:.2f} USDT")
+    except Exception as e:
+        logger.error(f"testnet command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
 
 

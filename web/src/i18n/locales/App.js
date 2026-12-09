@@ -1,6 +1,7 @@
 // Translations for App.jsx (top bar, tabs) and LoginScreen.jsx.
 export default {
   ru: {
+    'Testnet': 'Тестнет',
     'Status': 'Статус',
     'Chart': 'График',
     'TA': 'ТА',
@@ -35,6 +36,7 @@ export default {
     'Signing in…': 'Вход…',
   },
   ka: {
+    'Testnet': 'ტესტნეტი',
     'Status': 'სტატუსი',
     'Chart': 'გრაფიკი',
     'TA': 'TA',

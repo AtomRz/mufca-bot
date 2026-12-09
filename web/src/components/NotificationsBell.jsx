@@ -9,7 +9,7 @@ import { useI18n } from '../i18n'
  *
  * Text is built here from the structured fields, so it follows the UI language.
  */
-const ICONS = { signal: '📈', tp1_hit: '🎯', trade_closed: '🏁', market_shock: '⚡', onchain_anomaly: '🚨', ai_reject: '🤖', ai_verdict: '🤖', collector_stalled: '🕯️', candle_gaps: '🕳️', backup_failed: '💾' }
+const ICONS = { signal: '📈', tp1_hit: '🎯', trade_closed: '🏁', market_shock: '⚡', onchain_anomaly: '🚨', ai_reject: '🤖', ai_verdict: '🤖', collector_stalled: '🕯️', candle_gaps: '🕳️', backup_failed: '💾', testnet_trade: '🧪' }
 
 export function describe(n, t) {
   const d = n.data || {}
@@ -23,6 +23,15 @@ export function describe(n, t) {
     case 'trade_closed': {
       const pnl = typeof d.pnl_pct === 'number' ? `${d.pnl_pct > 0 ? '+' : ''}${d.pnl_pct.toFixed(2)}%` : ''
       return { title: t('Closed: {pair} {side} {pnl}', { pair, side, pnl }).replace(/\s+/g, ' ').trim(), sub: String(d.result || '').toUpperCase(), tone: d.pnl_pct > 0 ? 'long' : 'short' }
+    }
+    case 'testnet_trade': {
+      const pnl = typeof d.pnl_usdt === 'number' ? ` ${d.pnl_usdt > 0 ? '+' : ''}${d.pnl_usdt.toFixed(2)} USDT` : ''
+      const title = d.event === 'opened' ? t('Testnet opened: {pair} {side}', { pair, side })
+        : d.event === 'tp1' ? t('Testnet TP1: {pair} {side}', { pair, side })
+        : d.event === 'closed' ? t('Testnet closed: {pair} {side}', { pair, side }) + pnl
+        : d.event === 'skipped' ? t('Testnet skipped: {pair} {side}', { pair, side })
+        : t('Testnet error: {pair} {side}', { pair, side })
+      return { title, sub: String(d.result || d.note || '').slice(0, 120), tone: d.event === 'error' ? 'short' : d.pnl_usdt > 0 ? 'long' : d.pnl_usdt < 0 ? 'short' : n.side }
     }
     case 'market_shock':
       return { title: t('Market shock: {pair}', { pair }), sub: typeof d.move_pct === 'number' ? `${d.move_pct > 0 ? '+' : ''}${d.move_pct.toFixed(2)}%` : '', tone: 'warn' }

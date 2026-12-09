@@ -14,6 +14,8 @@ import SignalLamps from './components/SignalLamps'
 import ShadowLamp from './components/ShadowLamp'
 import ShockLamp from './components/ShockLamp'
 import NyseLamp from './components/NyseLamp'
+import TestnetSwitch from './components/TestnetSwitch'
+import TestnetPanel from './components/TestnetPanel'
 import NotificationsBell, { Toasts } from './components/NotificationsBell'
 import { useI18n, LanguageSwitcher } from './i18n'
 import { ThemeSwitcher } from './theme'
@@ -26,6 +28,7 @@ const TABS = [
   { id: 'insights', label: 'Insights' },
   { id: 'lab', label: 'Lab' },
   { id: 'ai', label: 'AI' },
+  { id: 'testnet', label: 'Testnet' },
   { id: 'backup', label: 'Backup' },
 ]
 
@@ -308,6 +311,7 @@ export default function App() {
         )}
         {pulse && <SignalLamps lamps={pulse.lamps} />}
         <NyseLamp />
+        <TestnetSwitch config={config} onChanged={loadConfig} onOpenTab={() => setTab('testnet')} />
         <ShockLamp shock={shock} onClick={() => setTab('status')} />
         <ShadowLamp shadow={shadow} onClick={() => setTab('insights')} />
         <div className="spacer" />
@@ -374,6 +378,7 @@ export default function App() {
         {tab === 'history' && <HistoryPanel lastEvent={lastEvent} />}
         {tab === 'insights' && <InsightsPanel lastEvent={lastEvent} pairs={config?.pairs} timeframes={config?.timeframes} />}
         {tab === 'lab' && <LabPanel config={config} onChanged={loadConfig} />}
+        {tab === 'testnet' && <TestnetPanel lastEvent={lastEvent} />}
         {tab === 'ai' && <AiPanel lastEvent={lastEvent} config={config} onConfigChanged={loadConfig} />}
         {tab === 'backup' && <BackupPanel lastEvent={lastEvent} pairs={config?.pairs} timeframes={config?.timeframes} config={config} onConfigChanged={loadConfig} />}
         {tab === 'settings' && (
