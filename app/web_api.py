@@ -1097,6 +1097,7 @@ class ScalpSimIn(BaseModel):
     num_bars: int = Field(9900, ge=600, le=20000)
     fee: Optional[float] = Field(None, ge=0, le=2)    # round-trip fee, % of price (default: the other simulators' fee)
     slip: Optional[float] = Field(None, ge=0, le=1)   # slippage per side, % of price
+    family: str = "revert"                            # revert (mean-reversion fades) | trend | all
 
 
 @app.post("/api/scalpsim")
@@ -1112,6 +1113,8 @@ async def run_scalpsim_endpoint(body: ScalpSimIn):
         tfs = scalpsim.parse_timeframes(body.tf)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    if body.family not in scalpsim.FAMILIES:
+        raise HTTPException(422, f"family must be one of {', '.join(scalpsim.FAMILIES)}")
     ticker = body.ticker.upper().strip() if body.ticker else None
     scope_tickers = [ticker] if ticker else list(_cfg.TICKERS)
     for t in scope_tickers:
@@ -1122,9 +1125,11 @@ async def run_scalpsim_endpoint(body: ScalpSimIn):
         raise HTTPException(503, "The bot hasn't connected to the exchange yet, try again in a few seconds")
     return _start_sim_job(
         "scalpsim",
-        {"ticker": ticker, "tf": ",".join(tfs), "num_bars": body.num_bars, "fee": body.fee, "slip": body.slip},
+        {"ticker": ticker, "tf": ",".join(tfs), "num_bars": body.num_bars, "fee": body.fee, "slip": body.slip,
+         "family": body.family},
         lambda progress: scalpsim.run_scalpsim(
-            exchange, scope_tickers, tfs, body.num_bars, progress=progress, fee_pct=body.fee, slip_pct=body.slip),
+            exchange, scope_tickers, tfs, body.num_bars, progress=progress, fee_pct=body.fee, slip_pct=body.slip,
+            family=body.family),
     )
 
 

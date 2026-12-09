@@ -9,6 +9,7 @@ const td = { padding: '2px 10px 2px 0', verticalAlign: 'top', whiteSpace: 'nowra
 const signed = (v, d = 2) => `${v >= 0 ? '+' : ''}${v.toFixed(d)}%`
 const VERDICT = { holds: '✅', fails: '❌', mixed: '🟨', thin: '⬜' }
 const SCALP_TIMEFRAMES = ['5m', '15m', '1m']
+const exitLabel = (t, sl, tp) => (tp === null || tp === undefined ? `${sl} / ${t('mean')}` : `${sl} / ${tp}`)
 const MIN_BARS = 600 // matches the server's bound (num_bars: 600..20000)
 
 function PairBlock({ ticker, tf, r }) {
@@ -33,7 +34,7 @@ function PairBlock({ ticker, tf, r }) {
             {r.rows.map((row) => (
               <tr key={`${row.variant}-${row.sl_atr}-${row.tp_atr}`}>
                 <td style={td}>{row.variant}</td>
-                <td style={td}>{row.sl_atr} / {row.tp_atr}</td>
+                <td style={td}>{exitLabel(t, row.sl_atr, row.tp_atr)}</td>
                 <td style={td}>{row.total.n}</td>
                 <td style={td}>{Math.round(row.total.win_rate * 100)}%</td>
                 <td style={td}>{signed(row.total.gross_avg, 3)}</td>
@@ -58,6 +59,7 @@ export default function ScalpSimPanel({ config }) {
   const [numBars, setNumBars] = useState(9900)
   const [fee, setFee] = useState('')
   const [slip, setSlip] = useState('')
+  const [family, setFamily] = useState('revert')
   const sim = useSimJob('scalpsim')
   const result = sim.job?.status === 'done' ? sim.job.result : null
   const ranBars = sim.job?.params?.num_bars ?? numBars
@@ -68,7 +70,7 @@ export default function ScalpSimPanel({ config }) {
       return
     }
     const num = (v) => (v === '' || Number.isNaN(Number(v)) ? null : Number(v))
-    sim.start(() => api.runScalpSim({ ticker, tf, numBars, fee: num(fee), slip: num(slip) }))
+    sim.start(() => api.runScalpSim({ ticker, tf, numBars, fee: num(fee), slip: num(slip), family }))
   }
 
   const rows = []
@@ -80,13 +82,21 @@ export default function ScalpSimPanel({ config }) {
     <div className="panel">
       <h3 className="panel-title">{t('Scalping check')}</h3>
       <p style={{ fontSize: 12, ...faint, marginBottom: 12 }}>
-        {t('Does a 5m/15m scalping entry logic earn money AFTER fees and slippage? Three entry ideas (VWAP pullback, EMA20 pullback, range break with volume) × three stop/target presets in ATR multiples. Entry at the open of the bar after the signal, one position at a time, a bar that contains both stop and target counts as a stop, time stop after 30 bars. Net PnL is compared in the older 60% and the newest 40% of the bars: ✅ = positive in BOTH windows with enough trades, ❌ = not positive in either, 🟨 = mixed, ⬜ = too few trades. Read the cost vs ATR line first: when the cost is a large part of a typical bar, little can survive. Many rows are tested, so a few look good by chance: forward-test before building anything. Measurement only: nothing is applied and no live signal is produced.')}
+        {t('Does a 5m/15m scalping entry logic earn money AFTER fees and slippage? Mean reversion (default): fades of the VWAP ±2σ band, of a range extreme and of an RSI(5) extreme beyond the Bollinger band, only in a flat market, target = the mean, three stop sizes. Trend / pullback (measured earlier, nothing held): VWAP pullback, EMA20 pullback, range break × three stop/target presets in ATR multiples. Entry at the open of the bar after the signal, one position at a time, a bar that contains both stop and target counts as a stop, time stop after 30 bars. Net PnL is compared in the older 60% and the newest 40% of the bars: ✅ = positive in BOTH windows with enough trades, ❌ = not positive in either, 🟨 = mixed, ⬜ = too few trades. Read the cost vs ATR line first: when the cost is a large part of a typical bar, little can survive. Many rows are tested, so a few look good by chance: forward-test before building anything. Measurement only: nothing is applied and no live signal is produced.')}
       </p>
       <SimScopeFields
         pairs={config.pairs} timeframes={SCALP_TIMEFRAMES} ticker={ticker} setTicker={setTicker} tf={tf} setTf={setTf}
         numBars={numBars} setNumBars={setNumBars}
         extra={
           <>
+            <div>
+              <label style={{ display: 'block', fontSize: 11, ...faint, marginBottom: 4 }}>{t('Entry ideas')}</label>
+              <select value={family} onChange={(e) => setFamily(e.target.value)}>
+                <option value="revert">{t('Mean reversion')}</option>
+                <option value="trend">{t('Trend / pullback')}</option>
+                <option value="all">{t('Both')}</option>
+              </select>
+            </div>
             <div>
               <label style={{ display: 'block', fontSize: 11, ...faint, marginBottom: 4 }}>{t('Fee, % round trip')}</label>
               <input type="number" value={fee} placeholder="0.10" min={0} max={2} step={0.01} onChange={(e) => setFee(e.target.value)} style={{ width: 80 }} />
@@ -120,7 +130,7 @@ export default function ScalpSimPanel({ config }) {
                 <>
                   <div>{t('🔗 Holds on every pair of the same timeframe')}</div>
                   {result.consistent.map((c) => (
-                    <div key={`${c.tf}-${c.variant}-${c.sl_atr}-${c.tp_atr}`}>✅ {c.tf}: {c.variant} {c.sl_atr} / {c.tp_atr} <span style={faint}>({c.pairs.join(', ')})</span></div>
+                    <div key={`${c.tf}-${c.variant}-${c.sl_atr}-${c.tp_atr}`}>✅ {c.tf}: {c.variant} {exitLabel(t, c.sl_atr, c.tp_atr)} <span style={faint}>({c.pairs.join(', ')})</span></div>
                   ))}
                 </>
               ) : (
