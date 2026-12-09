@@ -1,4 +1,4 @@
-# MUFCA Bot [AtomDC] v5.18.1
+# MUFCA Bot [AtomDC] v5.19.0
 
 A Discord trading signal bot for Gate.io (Spot & Futures). Scans BTC/USDT and ETH/USDT (and any custom pairs) across 1h and 4h timeframes, fires signals with adaptive TP/SL, and tracks trade outcomes.
 
@@ -116,10 +116,11 @@ mufca-bot/
 │   ├── onchain.py            # Etherscan + CoinGecko on-chain bias
 │   ├── derivatives.py         # Gate.io funding rate + open interest bias (futures only)
 │   ├── spread.py              # Order book spread collection + live liquidity gate (spot & futures)
+│   ├── scalpsim.py            # 5m/15m scalping check after costs (!scalpsim, /api/scalpsim) — measurement only
 │   ├── walk_forward.py        # Rolling walk-forward check of the filter tuner + audit of pinned filter sets (!walkfwd, /api/walkfwd)
 │   ├── smc.py                 # Smart Money Concepts: the !smcsim event study (sweeps, BOS/CHoCH, FVG vs. any-bar baseline) and the chart overlay of BOS/CHoCH lines and open FVGs; research / visual only
 │   ├── ai_filter.py           # Gemini "second opinion" on each new signal (informational only): market snapshot, request, verdict parsing, !aistats statistics
-│   ├── candles.py             # local candle database (candles.db): keeps every closed 1m/1h/4h/1d bar Gate serves, records gaps
+│   ├── candles.py             # local candle database (candles.db): keeps every closed 1m/5m/15m/1h/4h/1d bar Gate serves, records gaps
 │   ├── storage.py             # SQLite storage (mufca.db): signal history + position snapshot, parameterized SQL only, one-time import from the old JSON files
 │   ├── shadow.py              # Shadow tracking of entries an Entry switch blocked (outcome replay, kept out of signals_history)
 │   ├── market_hours.py        # NYSE session state (pre / open / after-hours / closed, holidays, early closes) for the top-bar NYSE lamp
@@ -230,7 +231,7 @@ All files are stored in `/app/data/` — mount this path as a host volume to per
 | File | Purpose |
 |---|---|
 | `mufca.db` | SQLite database. Holds the signal history (MFE/MAE data for adaptive TP/SL), the active position snapshot, and the runtime-state documents that used to be separate JSON files: `shadow_signals`, `spread_history`, `filter_stats`, `derivatives_oi_baseline`, `onchain_baseline`, `onchain_baseline_ts`, `onchain_anomaly`, `onchain_bias_cache`, `closure_notified`, `devices`. Each old JSON file is imported automatically the first time its data is needed and kept as `*.migrated` (your rollback); the settings files below stay plain JSON |
-| `candles.db` | Separate SQLite database of closed candles (futures/spot, ticker, timeframe, open time) for every scanned pair on `1m`, `1h`, `4h`, `1d`. Gate serves only the last 10 000 candles per timeframe (~7 days of 1m), so the bot keeps its own growing copy: a collector tops it up every 10 minutes (`CANDLES_CYCLE_SECONDS`), never stores a still-forming bar, and records any missing range in a `gaps` table instead of inventing data. Kept out of the history backups. `!candles` shows what is stored. Disable with `CANDLES_ENABLED = False` |
+| `candles.db` | Separate SQLite database of closed candles (futures/spot, ticker, timeframe, open time) for every scanned pair on `1m`, `5m`, `15m`, `1h`, `4h`, `1d`. Gate serves only the last 10 000 candles per timeframe (~7 days of 1m), so the bot keeps its own growing copy: a collector tops it up every 10 minutes (`CANDLES_CYCLE_SECONDS`), never stores a still-forming bar, and records any missing range in a `gaps` table instead of inventing data. Kept out of the history backups. `!candles` shows what is stored. Disable with `CANDLES_ENABLED = False` |
 | `mode.json` | Spot / Futures mode |
 | `htf_bias.json` | Active HTF timeframe |
 | `ut_ha.json` | UT Bot Heikin Ashi toggle |
@@ -358,6 +359,7 @@ Dry-run — replay real historical OHLCV instead of waiting on live signals to a
 | `!tp1sim [pair] [tf] [bars]` | Compares breakeven/quarter/half/three-quarter SL-after-TP1 on real historical data, split by track/regime, with timed-out (reached TP1, never resolved within `MAX_HOLD_BARS`) trades tracked separately so a looser SL isn't silently under-counted relative to a tighter one |
 | `!filtersim [pair] [tf] [bars]` | Filter ablation on real historical data (dry-run): live setup vs each filter flipped one at a time, trend cluster off, all off; plus a baseline funnel |
 | `!smcsim [pair] [tf] [bars]` | SMC event study on real history (research only, default 6000 bars): sweeps, BOS/CHoCH, FVG, sweep→shift; Δ vs. the any-bar baseline and ±1 ATR race win rate at 6/12/24 bars |
+| `!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01]` | Scalping check on 5m/15m (also Lab → "Scalping check", `POST /api/scalpsim`, `scalpsim.py`): three entry ideas (VWAP pullback, EMA20 pullback, range break with volume) × three ATR stop/target presets, entry at the next bar's open, one position at a time, stop wins a bar that holds both levels, time stop after 30 bars; net of fee + slippage, older 60% vs newest 40%; ✅ only if positive in both windows with enough trades, plus what holds on every pair. Measurement only — no live signal is produced and nothing is applied. Prints the cost-to-ATR ratio first, because on 5m the fee is often most of a typical bar |
 | `!filterstats [pair] [tf]` / `!filterstats reset` | Live filter funnel: raw triggers, how many passed, which filters rejected the rest (counting only) |
 
 Both run as a **background job on all CPU cores** (see `SIM_WORKERS` in `.env.example`) and only one simulation runs at a time — a second request is refused until the first finishes. The bot posts a progress line about every 90 s. Worker processes run at lower priority, so the live scanner is not starved.

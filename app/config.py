@@ -290,7 +290,7 @@ TIMEFRAMES = ["1h", "4h"]
 # Gate serves only the last 10 000 candles per timeframe (~7 days of 1m), so the bot
 # keeps its own growing copy of every closed bar for the scanned pairs.
 CANDLES_ENABLED = True
-CANDLES_TIMEFRAMES = ("1m", "1h", "4h", "1d")
+CANDLES_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
 CANDLES_CYCLE_SECONDS = 600   # how often the collector tops up (a pass is 1 request per pair x timeframe)
 
 # =====================================================================

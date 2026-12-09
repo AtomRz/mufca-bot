@@ -1091,6 +1091,43 @@ async def run_htfsim_endpoint(body: HtfSimIn):
     )
 
 
+class ScalpSimIn(BaseModel):
+    ticker: Optional[str] = None
+    tf: Optional[str] = None  # scalping timeframes, comma separated ("5m,15m"); default 5m and 15m
+    num_bars: int = Field(9900, ge=600, le=20000)
+    fee: Optional[float] = Field(None, ge=0, le=2)    # round-trip fee, % of price (default: the other simulators' fee)
+    slip: Optional[float] = Field(None, ge=0, le=1)   # slippage per side, % of price
+
+
+@app.post("/api/scalpsim")
+async def run_scalpsim_endpoint(body: ScalpSimIn):
+    """Does a 5m/15m scalping entry logic earn money after fees and slippage (same computation as the Discord
+    !scalpsim, both call scalpsim.run_scalpsim()): three entry ideas x three exits per pair/timeframe, net PnL in
+    the early and the late window. MEASUREMENT ONLY - nothing is applied or changed.
+
+    Background job, same contract as /api/autopsy: 202 + job now, poll
+    GET /api/sim-jobs/{id} for the result. 409 if another simulation is running."""
+    import scalpsim
+    try:
+        tfs = scalpsim.parse_timeframes(body.tf)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    ticker = body.ticker.upper().strip() if body.ticker else None
+    scope_tickers = [ticker] if ticker else list(_cfg.TICKERS)
+    for t in scope_tickers:
+        if t not in _cfg.TICKERS:
+            raise HTTPException(404, f"{t} is not a tracked pair")
+    exchange = core._exchange_ref
+    if exchange is None:
+        raise HTTPException(503, "The bot hasn't connected to the exchange yet, try again in a few seconds")
+    return _start_sim_job(
+        "scalpsim",
+        {"ticker": ticker, "tf": ",".join(tfs), "num_bars": body.num_bars, "fee": body.fee, "slip": body.slip},
+        lambda progress: scalpsim.run_scalpsim(
+            exchange, scope_tickers, tfs, body.num_bars, progress=progress, fee_pct=body.fee, slip_pct=body.slip),
+    )
+
+
 @app.get("/api/filter-overrides")
 async def get_filter_overrides():
     """Filter sets pinned per ticker/timeframe by the auto-tuner (they win over

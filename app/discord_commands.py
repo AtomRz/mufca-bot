@@ -159,6 +159,7 @@ async def help_cmd(ctx):
         "`!autopsy [pair] [tf] [bars] [swing=N]` — what the indicators showed at LOSING signals and at MISSED reversals (swings ≥ N×ATR, default 3): which states lose more, which turns got no signal and why. Measurement only, nothing is changed",
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
+        "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Three entry ideas × three exits, net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
         "`!pinfilter <pair> <tf> chop=off slope=off` — set filters by hand for one pair/timeframe (`default` removes the pin)",
         "`!filterstats [pair] [tf]` / `!filterstats reset` — live funnel: how many raw signals each filter rejected (counters only)",
@@ -3212,6 +3213,113 @@ async def htfsim_cmd(ctx, *args):
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"htfsim command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Error: {e}")
+
+
+_SCALP_VERDICT = {"holds": "✅ holds", "fails": "❌ fails", "mixed": "🟨 mixed", "thin": "⬜ too few trades"}
+
+
+def _scalpsim_lines(result: dict) -> list:
+    """Discord text of scalpsim.run_scalpsim(): per pair/timeframe one line per variant x exit preset."""
+    lines = []
+    for ticker, per_tf in result["results"].items():
+        for tf, r in per_tf.items():
+            ratio = f", cost = {r['cost_to_atr']:.2f}× ATR" if r.get("cost_to_atr") is not None else ""
+            lines.append(f"\n**{ticker} {tf}** — {r['bars']} bars, median ATR {r['atr_pct']:.3f}% of price, "
+                         f"round-trip cost {r['cost_pct']:.3f}%{ratio}")
+            for row in r["rows"]:
+                tot, ea, la = row["total"], row["early"], row["late"]
+                lines.append(
+                    f"• {row['variant']} stop {row['sl_atr']}/target {row['tp_atr']} ATR: n={tot['n']}, win {tot['win_rate']:.0%}, "
+                    f"gross {tot['gross_avg']:+.3f}% → net {tot['avg']:+.3f}%/trade, total {tot['total']:+.1f}%  "
+                    f"[early {ea['total']:+.1f}% n={ea['n']} | late {la['total']:+.1f}% n={la['n']}] {_SCALP_VERDICT[row['verdict']]}")
+    cons = result.get("consistent") or []
+    if cons:
+        lines.append("\n🔗 **Holds on every pair of the same timeframe (both windows, net of costs):**")
+        for c in cons:
+            lines.append(f"✅ {c['tf']}: {c['variant']} stop {c['sl_atr']}/target {c['tp_atr']} ATR ({', '.join(c['pairs'])})")
+    else:
+        lines.append("\nNo variant is profitable net of costs in both windows on every pair of a timeframe.")
+    return lines
+
+
+@core.bot.command(name="scalpsim", aliases=["scalpcheck"])
+async def scalpsim_cmd(ctx, *args):
+    """
+    Does a scalping-timeframe entry logic earn money AFTER fees and slippage? MEASUREMENT ONLY - nothing
+    is applied and no signal is produced for the live bot.
+    Three entry ideas (VWAP pullback, EMA20 pullback, range break with volume) x three stop/target
+    presets in ATR multiples, on 5m/15m candles of every tracked pair. Entry at the open of the bar after
+    the signal, one position at a time, stop wins a bar that contains both levels, time stop after 30 bars.
+    Net PnL is compared in the older 60% and the newest 40% of the bars; a row is ✅ only if it is
+    positive in BOTH windows with enough trades in each. The last lines list what holds on every pair.
+
+    Usage: !scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01]
+      !scalpsim                  - every pair, 5m and 15m, 9900 bars
+      !scalpsim ETH/USDT 5m      - one pair and timeframe (1m / 5m / 15m)
+      !scalpsim fee=0.06         - a different round-trip fee in % (default is the other simulators' 0.10)
+    Gate serves ~10000 bars back: ~35 days of 5m, ~104 days of 15m. Dozens of rows are tested, so a few look
+    good by chance - forward-test before building anything. Shares the one-at-a-time simulation slot.
+    """
+    import scalpsim
+    ticker = ""
+    tfs = []
+    num_bars = 9900
+    fee = slip = None
+    for a in args:
+        al = a.lower()
+        try:
+            if al.startswith("fee="):
+                fee = float(al.split("=", 1)[1])
+            elif al.startswith("slip="):
+                slip = float(al.split("=", 1)[1])
+            elif a.upper() in TICKERS:
+                ticker = a.upper()
+            elif al in scalpsim.ALLOWED_TIMEFRAMES:
+                tfs.append(al)
+            elif a.isdigit():
+                num_bars = _clamp_bars(int(a))
+            else:
+                await ctx.send(f"❌ Don't know `{a}` — expected a tracked pair, 1m/5m/15m, a bar count, `fee=` or `slip=`.")
+                return
+        except ValueError:
+            await ctx.send(f"❌ `{a}` is not a number.")
+            return
+    if (fee is not None and not 0 <= fee <= 2) or (slip is not None and not 0 <= slip <= 1):
+        await ctx.send("❌ fee must be 0..2 (% round trip) and slip 0..1 (% per side).")
+        return
+
+    exchange = core._exchange_ref
+    if exchange is None:
+        await ctx.send("❌ Not connected to the exchange yet.")
+        return
+    scope_tickers = [ticker] if ticker else list(TICKERS)
+    scope_tfs = tfs or list(scalpsim.SCALP_TIMEFRAMES)
+
+    try:
+        result = await _run_sim_job(
+            ctx, "scalpsim", {"ticker": ticker or None, "tf": ",".join(scope_tfs), "num_bars": num_bars, "fee": fee, "slip": slip},
+            lambda progress: scalpsim.run_scalpsim(exchange, scope_tickers, scope_tfs, num_bars, progress=progress,
+                                                   fee_pct=fee, slip_pct=slip),
+            intro=(f"⏳ Scalping check: {len(scope_tickers)} pair(s) × {', '.join(scope_tfs)}, {num_bars} bars, 3 entry ideas × 3 exits "
+                   f"(measurement only, nothing is changed)."),
+        )
+        if result is None:
+            return
+        head = [f"**⚡ Scalping check** — fee {result['fee_pct']}% round trip + slippage {result['slip_pct']}% per side, "
+                f"early window = oldest {result['train_fraction']:.0%} of the bars, late = the rest"]
+        for c in result["bar_coverage"]:
+            if c["got"] < c["requested"]:
+                head.append(f"⚠️ {c['ticker']} {c['tf']}: requested {c['requested']} bars, got {c['got']}")
+        for sk in result.get("skipped", []):
+            head.append(f"❌ {sk['ticker']} {sk['tf']}: skipped — {sk['reason']}")
+        lines = head + _scalpsim_lines(result)
+        if not result["results"]:
+            lines.append("No pair/timeframe produced a result — see the reasons above.")
+        lines.append("\nNothing was applied. Many rows are tested, so a few look good by chance — forward-test before building anything.")
+        await _send_chunked(ctx, "\n".join(lines))
+    except Exception as e:
+        logger.error(f"scalpsim command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
 
 
