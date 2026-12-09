@@ -159,7 +159,7 @@ async def help_cmd(ctx):
         "`!autopsy [pair] [tf] [bars] [swing=N]` — what the indicators showed at LOSING signals and at MISSED reversals (swings ≥ N×ATR, default 3): which states lose more, which turns got no signal and why. Measurement only, nothing is changed",
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
-        "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|all]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default) or the trend/pullback ideas, net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
+        "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default), trend/pullback, liquidity sweeps (+FVG), NYSE-open range breakout; `maker` = best-case 0.03% fee, no slippage. Net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
         "`!testnet [on|off|margin <USDT>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade (leverage = the signal's recommended one), a keys/balance check, totals",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
         "`!pinfilter <pair> <tf> chop=off slope=off` — set filters by hand for one pair/timeframe (`default` removes the pin)",
@@ -3280,7 +3280,11 @@ async def testnet_cmd(ctx, *args):
 _SCALP_VERDICT = {"holds": "✅ holds", "fails": "❌ fails", "mixed": "🟨 mixed", "thin": "⬜ too few trades"}
 
 
-def _scalp_exit(sl_atr, tp_atr) -> str:
+def _scalp_exit(sl_atr, tp_atr, tp_r=None) -> str:
+    if tp_r is not None:
+        return f"stop = the range side, target {tp_r}R"
+    if sl_atr is None:
+        return f"stop = the swept extreme, target {tp_atr} ATR"
     return f"stop {sl_atr} ATR, target = the mean" if tp_atr is None else f"stop {sl_atr}/target {tp_atr} ATR"
 
 
@@ -3295,14 +3299,14 @@ def _scalpsim_lines(result: dict) -> list:
             for row in r["rows"]:
                 tot, ea, la = row["total"], row["early"], row["late"]
                 lines.append(
-                    f"• {row['variant']} {_scalp_exit(row['sl_atr'], row['tp_atr'])}: n={tot['n']}, win {tot['win_rate']:.0%}, "
+                    f"• {row['variant']} {_scalp_exit(row['sl_atr'], row['tp_atr'], row.get('tp_r'))}: n={tot['n']}, win {tot['win_rate']:.0%}, "
                     f"gross {tot['gross_avg']:+.3f}% → net {tot['avg']:+.3f}%/trade, total {tot['total']:+.1f}%  "
                     f"[early {ea['total']:+.1f}% n={ea['n']} | late {la['total']:+.1f}% n={la['n']}] {_SCALP_VERDICT[row['verdict']]}")
     cons = result.get("consistent") or []
     if cons:
         lines.append("\n🔗 **Holds on every pair of the same timeframe (both windows, net of costs):**")
         for c in cons:
-            lines.append(f"✅ {c['tf']}: {c['variant']} {_scalp_exit(c['sl_atr'], c['tp_atr'])} ({', '.join(c['pairs'])})")
+            lines.append(f"✅ {c['tf']}: {c['variant']} {_scalp_exit(c['sl_atr'], c['tp_atr'], c.get('tp_r'))} ({', '.join(c['pairs'])})")
     else:
         lines.append("\nNo variant is profitable net of costs in both windows on every pair of a timeframe.")
     return lines
@@ -3316,12 +3320,19 @@ async def scalpsim_cmd(ctx, *args):
     Two families of entry ideas on 5m/15m candles of every tracked pair. family=revert (default, v5.20.0):
     fades in a flat market with the target at the mean - VWAP +-2 sigma band, range-extreme sweep, RSI(5)
     extreme beyond the Bollinger band - x three stop sizes. family=trend (measured in v5.19.0, nothing held):
-    VWAP pullback, EMA20 pullback, range break x three stop/target presets in ATR multiples; family=all runs both.
+    VWAP pullback, EMA20 pullback, range break x three stop/target presets in ATR multiples.
+    family=sweep (v5.22.0): liquidity sweep of the 30-bar high/low with a reclaim (sweep_reclaim) or with a
+    fair-value gap after it (sweep_fvg); stop behind the swept extreme, target 1.5/2/2.5 ATR.
+    family=session: opening-range breakout after the NYSE open (first 15 min, DST and holidays respected,
+    one trade a day), stop at the other side of the range, target 1R/1.5R/2R. family=all runs everything.
+    `maker` = best case for limit-order trading: 0.03% round-trip fee and no slippage. It assumes every
+    limit order fills at the exact price, which real limit orders do not - an upper bound, not a forecast.
+    Not testable here: order book / tape ideas, OI squeezes, macro-event trading (no historical data stored).
     Entry at the open of the bar after the signal, one position at a time, stop wins a bar that contains both levels, time stop after 30 bars.
     Net PnL is compared in the older 60% and the newest 40% of the bars; a row is ✅ only if it is
     positive in BOTH windows with enough trades in each. The last lines list what holds on every pair.
 
-    Usage: !scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|all]
+    Usage: !scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]
       !scalpsim                  - every pair, 5m and 15m, 9900 bars, mean-reversion family
       !scalpsim family=trend     - the earlier trend/pullback ideas
       !scalpsim ETH/USDT 5m      - one pair and timeframe (1m / 5m / 15m)
@@ -3335,10 +3346,13 @@ async def scalpsim_cmd(ctx, *args):
     num_bars = 9900
     fee = slip = None
     family = scalpsim.DEFAULT_FAMILY
+    maker = False
     for a in args:
         al = a.lower()
         try:
-            if al.startswith("family="):
+            if al == "maker":
+                maker = True
+            elif al.startswith("family="):
                 family = al.split("=", 1)[1]
                 if family not in scalpsim.FAMILIES:
                     await ctx.send(f"❌ family must be one of {', '.join(scalpsim.FAMILIES)}.")
@@ -3363,6 +3377,9 @@ async def scalpsim_cmd(ctx, *args):
         await ctx.send("❌ fee must be 0..2 (% round trip) and slip 0..1 (% per side).")
         return
 
+    if maker:
+        fee = scalpsim.MAKER_FEE_PCT if fee is None else fee
+        slip = 0.0 if slip is None else slip
     exchange = core._exchange_ref
     if exchange is None:
         await ctx.send("❌ Not connected to the exchange yet.")
@@ -3387,6 +3404,9 @@ async def scalpsim_cmd(ctx, *args):
                 head.append(f"⚠️ {c['ticker']} {c['tf']}: requested {c['requested']} bars, got {c['got']}")
         for sk in result.get("skipped", []):
             head.append(f"❌ {sk['ticker']} {sk['tf']}: skipped — {sk['reason']}")
+        if result["fee_pct"] + 2 * result["slip_pct"] <= 0.07:
+            head.append("⚠️ Low-cost assumption: every entry and exit is modelled as a limit order filled at the exact price. "
+                        "Real limit orders miss fills (mostly the winners) and may be queued behind others — read this as an upper bound.")
         lines = head + _scalpsim_lines(result)
         if not result["results"]:
             lines.append("No pair/timeframe produced a result — see the reasons above.")
