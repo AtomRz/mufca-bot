@@ -52,6 +52,23 @@ function futureBarTimes(data) {
   return out
 }
 
+// A trend line is straight in LOG price space (trendlines.py: L(i) = y[ia] + m * (i - ia)), which is an
+// exponential on the linear price scale. Two points would draw a chord: the solid part and its projection
+// would get different angles. One point per axis bar follows the real curve, so the dashed part continues
+// the solid one smoothly. Interpolates by bar index like the backend (axisIdx: bar time -> index on the axis).
+function logLinePoints(a, b, axisTimes, axisIdx) {
+  const i0 = axisIdx.get(a.time)
+  const i1 = axisIdx.get(b.time)
+  const two = [{ time: a.time, value: a.price }, { time: b.time, value: b.price }]
+  if (i0 === undefined || i1 === undefined || i1 <= i0 || !(a.price > 0) || !(b.price > 0)) return two
+  const y0 = Math.log(a.price)
+  const m = (Math.log(b.price) - y0) / (i1 - i0)
+  const pts = [{ time: a.time, value: a.price }]
+  for (let i = i0 + 1; i < i1; i++) pts.push({ time: axisTimes[i], value: Math.exp(y0 + m * (i - i0)) })
+  pts.push({ time: b.time, value: b.price })
+  return pts
+}
+
 const VIEW_STORE = 'mufca.ta.view.'
 
 // the user's pan / zoom, anchored to bar times (not indexes) so it survives data reloads / bot restarts
@@ -577,6 +594,8 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
 
     const markers = []
     const candleTimes = new Set(candles.map((c) => c.time))
+    const axisTimes = [...candles.map((c) => c.time), ...future.map((f) => f.time)]
+    const axisIdx = new Map(axisTimes.map((tm, i) => [tm, i]))
 
     // RSI on the same bar index as the candles (whitespace where it has no value: warm-up, forming bar, future)
     const rsiVals = new Map((data.rsi?.points || []).map((p) => [p.time, p.value]))
@@ -656,20 +675,14 @@ export default function TaPanel({ pairs, lastEvent, colors, nwe, onLoadingChange
       const solid = chart.addLineSeries({
         color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
       })
-      solid.setData([
-        { time: ln.start.time, value: ln.start.price },
-        { time: ln.end.time, value: ln.end.price },
-      ])
+      solid.setData(logLinePoints(ln.start, ln.end, axisTimes, axisIdx))
       s.extras.push(solid)
       if (ln.projection && ln.projection.time > ln.end.time) {
         const proj = chart.addLineSeries({
           color: hexToRgba(color, 0.7), lineWidth: 1, lineStyle: LineStyle.Dashed,
           priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         })
-        proj.setData([
-          { time: ln.end.time, value: ln.end.price },
-          { time: ln.projection.time, value: ln.projection.price },
-        ])
+        proj.setData(logLinePoints(ln.end, ln.projection, axisTimes, axisIdx))
         s.extras.push(proj)
       }
       for (const tp of ln.touch_points || []) {
