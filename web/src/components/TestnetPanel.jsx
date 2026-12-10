@@ -8,6 +8,41 @@ const td = { padding: '2px 10px 2px 0', verticalAlign: 'top', whiteSpace: 'nowra
 const signed = (v, d = 2) => (typeof v === 'number' ? `${v >= 0 ? '+' : ''}${v.toFixed(d)}` : '—')
 const STATUS_ICON = { open: '🟢', closed: '🏁', skipped: '⏭️', error: '⚠️' }
 
+function PairRow({ p, onSaved }) {
+  const { t } = useI18n()
+  const [margin, setMargin] = useState(p.margin_usdt == null ? '' : String(p.margin_usdt))
+  const [err, setErr] = useState('')
+  useEffect(() => { setMargin(p.margin_usdt == null ? '' : String(p.margin_usdt)) }, [p.margin_usdt])
+  const send = async (changes) => {
+    setErr('')
+    try { await api.setTestnetPair({ ticker: p.ticker, ...changes }); onSaved() } catch (e) { setErr(String(e.message || e)) }
+  }
+  const commit = () => {
+    if (margin.trim() === '') { if (p.margin_usdt != null) send({ use_default_margin: true }); return }
+    const v = Number(margin)
+    if (!Number.isFinite(v) || v < 1 || v > 100000) { setErr(t('Margin must be between 1 and 100000 USDT')); return }
+    if (v !== p.margin_usdt) send({ margin_usdt: v })
+  }
+  return (
+    <tr>
+      <td style={td}>{p.ticker}</td>
+      <td style={td}>
+        <input type="checkbox" role="switch" aria-label={p.ticker} checked={p.enabled} onChange={(e) => send({ enabled: e.target.checked })} />
+      </td>
+      <td style={td}>
+        <input
+          type="number" min={1} max={100000} step={1} value={margin}
+          placeholder={String(p.effective_margin_usdt)}
+          onChange={(e) => setMargin(e.target.value)} onBlur={commit}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          style={{ width: 80, padding: '1px 4px', fontSize: 12 }}
+        /> USDT
+        {err && <span style={{ color: 'var(--short)', marginLeft: 8 }}>{err}</span>}
+      </td>
+    </tr>
+  )
+}
+
 export default function TestnetPanel({ lastEvent }) {
   const { t } = useI18n()
   const [data, setData] = useState(null)
@@ -43,6 +78,29 @@ export default function TestnetPanel({ lastEvent }) {
           {data.enabled ? '🟢 ' + t('ON') : '⚪ ' + t('OFF')} · {t('margin {m} USDT per trade', { m: data.margin_usdt })}
           {!data.has_keys && <span style={{ color: 'var(--short)' }}> · {t('keys are not set in the container environment')}</span>}
         </p>
+      )}
+      {data?.pairs?.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <p style={{ fontSize: 12, ...faint, marginBottom: 4 }}>
+            {t('Per pair: a pair trades only while the header switch is ON and its own switch is ON. An empty margin = the default one from the header.')}
+          </p>
+          <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead><tr><th style={th}>{t('pair')}</th><th style={th}>{t('trade')}</th><th style={th}>{t('margin per trade')}</th></tr></thead>
+            <tbody>{data.pairs.map((p) => <PairRow key={p.ticker} p={p} onSaved={load} />)}</tbody>
+          </table>
+        </div>
+      )}
+      {data?.open_check?.length > 0 && (
+        <div style={{ fontSize: 12, marginBottom: 10 }}>
+          {data.open_check.map((o) => (
+            <div key={o.key}>
+              🟢 {o.ticker} {o.tf} {String(o.track).toUpperCase()} {o.side} · {o.held == null ? '?' : o.held} {t('contracts')} · {t('stop')} {o.sl}{' '}
+              {o.stop_on_exchange === true && <span style={{ color: 'var(--long)' }}>✅ {t('on the exchange')}</span>}
+              {o.stop_on_exchange === false && <span style={{ color: 'var(--short)' }}>❌ {t('NOT on the exchange')}</span>}
+              {o.stop_on_exchange == null && <span style={faint}>❓ {t('could not check')}</span>}
+            </div>
+          ))}
+        </div>
       )}
       {s && (
         <p style={{ fontSize: 12, marginBottom: 10 }}>

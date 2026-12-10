@@ -50,7 +50,7 @@ export default function TestnetSwitch({ config, onChanged, onOpenTab }) {
   const title = error
     || (!hasKeys
       ? t('Testnet keys are not set: add GATE_TESTNET_KEY and GATE_TESTNET_SECRET to the container environment')
-      : t('Gate TESTNET (demo money): mirrors every A-/U-track trade with the margin on the right and the leverage the signal recommends. OFF stops new testnet trades only; open ones are still managed.'))
+      : t('Gate TESTNET (demo money): mirrors every A-/U-track trade with the default margin on the right (each pair can have its own switch and margin on the Testnet tab) and the leverage the signal recommends. OFF stops new testnet trades only; open ones are still managed.'))
 
   return (
     <span className="mode-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, borderColor: error ? 'var(--short)' : undefined }} title={title}>

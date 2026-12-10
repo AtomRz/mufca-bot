@@ -461,7 +461,8 @@ def _sync_blocking(ticker: str, tf: str, snaps: Dict[str, Dict], enabled: bool, 
 async def sync(ticker: str, tf: str, st: Dict) -> List[Dict]:
     """Called by the scanner once per ticker/timeframe. Never raises; returns events to announce."""
     try:
-        enabled = bool(_cfg.TESTNET_TRADING_ENABLED)
+        pair_on, margin = _cfg.testnet_pair_settings(ticker)
+        enabled = bool(_cfg.TESTNET_TRADING_ENABLED) and pair_on     # header switch AND the pair's own switch
         with _lock:
             has_open = bool(_open_records(ticker, tf))
         if not (enabled or has_open) or not has_keys():
@@ -471,7 +472,7 @@ async def sync(ticker: str, tf: str, st: Dict) -> List[Dict]:
             hist = st.get(f"{track}_trade_history") or []
             snaps[track] = {"trade": copy.deepcopy(st.get(f"{track}_active_trade")),
                             "last_closed": copy.deepcopy(hist[-1]) if hist else None}
-        return await asyncio.to_thread(_sync_blocking, ticker, tf, snaps, enabled, float(_cfg.TESTNET_MARGIN_USDT))
+        return await asyncio.to_thread(_sync_blocking, ticker, tf, snaps, enabled, float(margin))
     except Exception as e:
         logger.error(f"[TESTNET] sync {ticker} {tf} failed: {e}", exc_info=True)
         return []
@@ -507,10 +508,59 @@ async def test_connection() -> Dict:
     return await asyncio.to_thread(_test_blocking)
 
 
+def pair_settings() -> List[Dict]:
+    """Per tracked pair: its own switch and margin override (None = the default margin), and what is effective."""
+    out = []
+    for t in _cfg.TICKERS:
+        on, margin = _cfg.testnet_pair_settings(t)
+        own = (_cfg.TESTNET_PAIRS.get(t) or {}).get("margin_usdt")
+        out.append({"ticker": t, "enabled": on, "margin_usdt": own, "effective_margin_usdt": margin})
+    return out
+
+
 def status() -> Dict:
     return {
         "enabled": bool(_cfg.TESTNET_TRADING_ENABLED),
         "margin_usdt": float(_cfg.TESTNET_MARGIN_USDT),
+        "pairs": pair_settings(),
         "has_keys": has_keys(),
         "summary": summary(),
     }
+
+
+def _live_check_blocking() -> List[Dict]:
+    """For every open mirror: is the position really there and is the stop really on the exchange?
+    None = could not be read. Reads only, places nothing."""
+    with _lock:
+        recs = [copy.deepcopy(r) for r in _open_records()]
+        if not recs:
+            return []
+        ex = _get_exchange()
+        out = []
+        for r in recs:
+            sym = r["symbol"]
+            item = {"key": r["key"], "ticker": r["ticker"], "tf": r["tf"], "track": r["track"], "side": r["side"],
+                    "contracts": r.get("contracts"), "sl": r.get("sl_current"), "sl_order_id": r.get("sl_order_id"),
+                    "held": None, "stop_on_exchange": None}
+            try:
+                item["held"] = _position_contracts(ex, sym)
+            except Exception:
+                pass
+            try:
+                ids = {str(o.get("id")) for o in (ex.fetch_open_orders(sym, None, None, {"trigger": True}) or [])}
+                item["stop_on_exchange"] = bool(r.get("sl_order_id")) and str(r["sl_order_id"]) in ids
+            except Exception as e:
+                logger.info(f"[TESTNET] stop check {sym}: {e}")
+            out.append(item)
+        return out
+
+
+async def live_check() -> List[Dict]:
+    """Open mirrors with their real exchange state (Testnet tab, !testnet status). Never raises."""
+    if not has_keys():
+        return []
+    try:
+        return await asyncio.to_thread(_live_check_blocking)
+    except Exception as e:
+        logger.warning(f"[TESTNET] live check failed: {e}")
+        return []

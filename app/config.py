@@ -1191,14 +1191,38 @@ TESTNET_MARGIN_MIN = 1.0
 TESTNET_MARGIN_MAX = 100000.0
 
 def load_testnet_trading() -> dict:
-    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "margin_usdt": 100.0})
+    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "margin_usdt": 100.0, "pairs": {}})
 
-def save_testnet_trading(enabled: bool, margin_usdt: float):
-    safe_json_save(TESTNET_TRADING_FILE, {"enabled": bool(enabled), "margin_usdt": float(margin_usdt)})
+def save_testnet_trading(enabled: bool, margin_usdt: float, pairs: Optional[dict] = None):
+    """`pairs` = per-pair overrides {ticker: {"enabled": bool, "margin_usdt": float | None}}; None keeps the current ones."""
+    safe_json_save(TESTNET_TRADING_FILE, {"enabled": bool(enabled), "margin_usdt": float(margin_usdt),
+                                          "pairs": TESTNET_PAIRS if pairs is None else pairs})
+
+def _clean_testnet_pairs(raw) -> dict:
+    out = {}
+    for tk, v in (raw.items() if isinstance(raw, dict) else []):
+        if not isinstance(v, dict):
+            continue
+        m = v.get("margin_usdt")
+        try:
+            m = None if m is None else min(max(float(m), TESTNET_MARGIN_MIN), TESTNET_MARGIN_MAX)
+        except (TypeError, ValueError):
+            m = None
+        out[str(tk)] = {"enabled": bool(v.get("enabled", True)), "margin_usdt": m}
+    return out
 
 _testnet_cfg = load_testnet_trading()
 TESTNET_TRADING_ENABLED = _testnet_cfg["enabled"]
 TESTNET_MARGIN_USDT = min(max(float(_testnet_cfg["margin_usdt"]), TESTNET_MARGIN_MIN), TESTNET_MARGIN_MAX)
+# Per-pair overrides on top of the header switch / default margin: a pair trades only if the header
+# switch is ON AND the pair is not switched off; a pair without its own margin uses the default one.
+TESTNET_PAIRS = _clean_testnet_pairs(_testnet_cfg.get("pairs"))
+
+def testnet_pair_settings(ticker: str):
+    """(trade this pair?, margin per trade) after the per-pair overrides; the header switch is applied by the caller."""
+    p = TESTNET_PAIRS.get(ticker) or {}
+    m = p.get("margin_usdt")
+    return bool(p.get("enabled", True)), float(TESTNET_MARGIN_USDT if m is None else m)
 
 # =====================================================================
 # 🤖  AI VERDICT (Gemini second opinion — INFORMATIONAL ONLY)
