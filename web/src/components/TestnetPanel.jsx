@@ -8,6 +8,38 @@ const td = { padding: '2px 10px 2px 0', verticalAlign: 'top', whiteSpace: 'nowra
 const signed = (v, d = 2) => (typeof v === 'number' ? `${v >= 0 ? '+' : ''}${v.toFixed(d)}` : '—')
 const STATUS_ICON = { open: '🟢', closed: '🏁', skipped: '⏭️', error: '⚠️' }
 
+function PairRow({ p, onSaved }) {
+  const { t } = useI18n()
+  const [margin, setMargin] = useState(String(p.margin_usdt))
+  const [err, setErr] = useState('')
+  useEffect(() => { setMargin(String(p.margin_usdt)) }, [p.margin_usdt])
+  const commit = async () => {
+    const v = Number(margin)
+    if (margin.trim() === '' || !Number.isFinite(v) || v < 0 || v > 100000 || (v > 0 && v < 1)) {
+      setErr(t('Margin must be 0 (off) or between 1 and 100000 USDT'))
+      setMargin(String(p.margin_usdt))
+      return
+    }
+    if (v === p.margin_usdt) { setErr(''); return }
+    try { await api.setTestnetPair({ ticker: p.ticker, margin_usdt: v }); setErr(''); onSaved() } catch (e) { setErr(String(e.message || e)); setMargin(String(p.margin_usdt)) }
+  }
+  return (
+    <tr>
+      <td style={td}>{p.ticker}</td>
+      <td style={td}>
+        <input
+          type="number" min={0} max={100000} step={1} value={margin}
+          onChange={(e) => setMargin(e.target.value)} onBlur={commit}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          style={{ width: 90, padding: '1px 4px', fontSize: 12 }}
+        /> USDT
+        {p.margin_usdt === 0 && <span style={{ ...faint, marginLeft: 8 }}>{t('not traded')}</span>}
+        {err && <span style={{ color: 'var(--short)', marginLeft: 8 }}>{err}</span>}
+      </td>
+    </tr>
+  )
+}
+
 export default function TestnetPanel({ lastEvent }) {
   const { t } = useI18n()
   const [data, setData] = useState(null)
@@ -35,14 +67,37 @@ export default function TestnetPanel({ lastEvent }) {
     <div className="panel">
       <h3 className="panel-title">{t('Testnet trading')}</h3>
       <p style={{ fontSize: 12, ...faint, marginBottom: 12 }}>
-        {t('The bot mirrors every A-/U-track trade on the Gate.io TESTNET (demo money) while the header switch is ON: market entry with the margin you set and the leverage the signal recommends, exchange-side stop, half of the position at TP1, the rest at TP2, the stop moves after TP1. Testnet fills differ from the real market (spread, depth, slippage), so judge the signals by the History tab and use this to check the execution chain.')}
+        {t('The bot mirrors every A-/U-track trade on the Gate.io TESTNET (demo money) while the header switch is ON: market entry with the margin set for the pair and the leverage the signal recommends, exchange-side stop, half of the position at TP1, the rest at TP2, the stop moves after TP1. Testnet fills differ from the real market (spread, depth, slippage), so judge the signals by the History tab and use this to check the execution chain.')}
       </p>
       {error && <p style={{ fontSize: 12, color: 'var(--short)' }}>{error}</p>}
       {data && (
         <p style={{ fontSize: 12, marginBottom: 10 }}>
-          {data.enabled ? '🟢 ' + t('ON') : '⚪ ' + t('OFF')} · {t('margin {m} USDT per trade', { m: data.margin_usdt })}
+          {data.enabled ? '🟢 ' + t('ON') : '⚪ ' + t('OFF')}
           {!data.has_keys && <span style={{ color: 'var(--short)' }}> · {t('keys are not set in the container environment')}</span>}
         </p>
+      )}
+      {data?.pairs?.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <p style={{ fontSize: 12, ...faint, marginBottom: 4 }}>
+            {t('Margin per trade for each pair. 0 = the pair is not traded. Trades open only while the header switch is ON.')}
+          </p>
+          <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead><tr><th style={th}>{t('pair')}</th><th style={th}>{t('margin per trade')}</th></tr></thead>
+            <tbody>{data.pairs.map((p) => <PairRow key={p.ticker} p={p} onSaved={load} />)}</tbody>
+          </table>
+        </div>
+      )}
+      {data?.open_check?.length > 0 && (
+        <div style={{ fontSize: 12, marginBottom: 10 }}>
+          {data.open_check.map((o) => (
+            <div key={o.key}>
+              🟢 {o.ticker} {o.tf} {String(o.track).toUpperCase()} {o.side} · {o.held == null ? '?' : o.held} {t('contracts')} · {t('stop')} {o.sl}{' '}
+              {o.stop_on_exchange === true && <span style={{ color: 'var(--long)' }}>✅ {t('on the exchange')}</span>}
+              {o.stop_on_exchange === false && <span style={{ color: 'var(--short)' }}>❌ {t('NOT on the exchange')}</span>}
+              {o.stop_on_exchange == null && <span style={faint}>❓ {t('could not check')}</span>}
+            </div>
+          ))}
+        </div>
       )}
       {s && (
         <p style={{ fontSize: 12, marginBottom: 10 }}>

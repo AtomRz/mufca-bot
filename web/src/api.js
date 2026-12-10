@@ -113,6 +113,8 @@ export const api = {
     request('/api/config/tp1-sl-mode', { method: 'POST', body: JSON.stringify({ tp1_sl_mode: tp1SlMode }) }),
   getTestnet: () => request('/api/testnet'),
   testTestnet: () => request('/api/testnet/test', { method: 'POST' }),
+  setTestnetPair: (changes) =>
+    request('/api/config/testnet-pair', { method: 'POST', body: JSON.stringify(changes) }),
   setTestnetTrading: (changes) =>
     request('/api/config/testnet-trading', { method: 'POST', body: JSON.stringify(changes) }),
   setIntrabarCheck: (enabled) =>
