@@ -401,6 +401,25 @@ def _manage(ex, rec: Dict, model_trade: Optional[Dict], model_result: Optional[s
     if not rec.get("tp1_filled") and rec.get("tp1_order_id") and held < rec["contracts"] - 1e-9:
         from signals import _tp1_moved_sl
         new_sl = float(_tp1_moved_sl(float(rec["entry_plan"]), float(rec["tp1"]), rec["side"]))
+        # The bot was offline (or the scan late) and the price is already back beyond the moved stop: a stop there
+        # would be on the wrong side of the market (rejected or fired at once, depending on the exchange). The model
+        # rule is "the stop wins", so close what is left right now and cancel the old stop and the target.
+        try:
+            last = float(ex.fetch_ticker(sym)["last"])
+        except Exception as e:
+            last = None
+            logger.info(f"[TESTNET] price of {sym} not read, placing the stop as usual: {e}")
+        if last is not None and ((rec["side"] == "short" and last >= new_sl) or (rec["side"] == "long" and last <= new_sl)):
+            try:
+                _flatten(ex, sym, close_side, held)
+            except Exception as e:
+                logger.error(f"[TESTNET] closing {sym} beyond the moved stop failed: {e}", exc_info=True)
+                rec["note"] = f"close beyond the moved stop failed: {e}"
+                return None
+            time.sleep(0.4)
+            rec.update(sl_current=new_sl, tp1_filled=True,
+                       note=f"price {last:g} was already beyond the moved stop {new_sl:g}: closed at market")
+            return _finish(ex, rec, "sl_after_tp1")
         try:
             new_id = _place_stop(ex, sym, close_side, held, new_sl)
             _cancel(ex, sym, rec.get("sl_order_id"), trigger=True)
@@ -533,8 +552,13 @@ def _live_check_blocking() -> List[Dict]:
         out = []
         for r in recs:
             sym = r["symbol"]
+            sl = r.get("sl_current")
+            try:
+                sl = float(ex.price_to_precision(sym, sl))      # shown the way the exchange holds it (tick size)
+            except Exception:
+                pass
             item = {"key": r["key"], "ticker": r["ticker"], "tf": r["tf"], "track": r["track"], "side": r["side"],
-                    "contracts": r.get("contracts"), "sl": r.get("sl_current"), "sl_order_id": r.get("sl_order_id"),
+                    "contracts": r.get("contracts"), "sl": sl, "sl_order_id": r.get("sl_order_id"),
                     "held": None, "stop_on_exchange": None}
             try:
                 item["held"] = _position_contracts(ex, sym)
