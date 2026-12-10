@@ -461,8 +461,8 @@ def _sync_blocking(ticker: str, tf: str, snaps: Dict[str, Dict], enabled: bool, 
 async def sync(ticker: str, tf: str, st: Dict) -> List[Dict]:
     """Called by the scanner once per ticker/timeframe. Never raises; returns events to announce."""
     try:
-        pair_on, margin = _cfg.testnet_pair_settings(ticker)
-        enabled = bool(_cfg.TESTNET_TRADING_ENABLED) and pair_on     # header switch AND the pair's own switch
+        margin = _cfg.testnet_pair_margin(ticker)
+        enabled = bool(_cfg.TESTNET_TRADING_ENABLED) and margin > 0   # header switch ON and this pair has a margin (0 = not traded)
         with _lock:
             has_open = bool(_open_records(ticker, tf))
         if not (enabled or has_open) or not has_keys():
@@ -509,19 +509,13 @@ async def test_connection() -> Dict:
 
 
 def pair_settings() -> List[Dict]:
-    """Per tracked pair: its own switch and margin override (None = the default margin), and what is effective."""
-    out = []
-    for t in _cfg.TICKERS:
-        on, margin = _cfg.testnet_pair_settings(t)
-        own = (_cfg.TESTNET_PAIRS.get(t) or {}).get("margin_usdt")
-        out.append({"ticker": t, "enabled": on, "margin_usdt": own, "effective_margin_usdt": margin})
-    return out
+    """Margin per trade of every tracked pair (0 = not traded)."""
+    return [{"ticker": t, "margin_usdt": _cfg.testnet_pair_margin(t)} for t in _cfg.TICKERS]
 
 
 def status() -> Dict:
     return {
         "enabled": bool(_cfg.TESTNET_TRADING_ENABLED),
-        "margin_usdt": float(_cfg.TESTNET_MARGIN_USDT),
         "pairs": pair_settings(),
         "has_keys": has_keys(),
         "summary": summary(),

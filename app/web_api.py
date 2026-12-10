@@ -1969,7 +1969,6 @@ async def get_config():
         "tp1_sl_mode": _cfg.TP1_SL_MODE,
         "intrabar_check_enabled": _cfg.INTRABAR_CHECK_ENABLED,
         "testnet_trading_enabled": _cfg.TESTNET_TRADING_ENABLED,
-        "testnet_margin_usdt": _cfg.TESTNET_MARGIN_USDT,
         "testnet_has_keys": testnet_trader.has_keys(),
         "ai_filter": _cfg.ai_filter_settings(),
         "ai_timeout_options": list(_cfg.AI_TIMEOUT_OPTIONS),
@@ -2329,8 +2328,7 @@ async def set_derivatives_interval(body: DerivativesIntervalIn):
 
 
 class TestnetTradingIn(BaseModel):
-    enabled: Optional[bool] = None
-    margin_usdt: Optional[float] = Field(None, ge=_cfg.TESTNET_MARGIN_MIN, le=_cfg.TESTNET_MARGIN_MAX)
+    enabled: bool
 
 
 @app.get("/api/testnet")
@@ -2342,48 +2340,39 @@ async def get_testnet():
 
 @app.post("/api/config/testnet-trading")
 async def set_testnet_trading(body: TestnetTradingIn):
-    """Header switch + margin per trade for the Gate TESTNET mirror (see testnet_trader.py). Turning it ON
-    needs the testnet keys in the container environment. OFF stops NEW testnet trades only; open ones are
-    still managed until they close. The leverage is always the one the signal recommends."""
-    enabled = _cfg.TESTNET_TRADING_ENABLED if body.enabled is None else body.enabled
-    margin = _cfg.TESTNET_MARGIN_USDT if body.margin_usdt is None else float(body.margin_usdt)
-    if enabled and not testnet_trader.has_keys():
+    """Header switch for the Gate TESTNET mirror (see testnet_trader.py). Turning it ON needs the testnet keys
+    in the container environment. OFF stops NEW testnet trades only; open ones are still managed until they
+    close. The margin is set per pair (/api/config/testnet-pair); the leverage is the signal's recommended one."""
+    if body.enabled and not testnet_trader.has_keys():
         raise HTTPException(409, f"{testnet_trader.ENV_KEY} / {testnet_trader.ENV_SECRET} are not set in the container environment")
-    changed = (enabled != _cfg.TESTNET_TRADING_ENABLED) or (margin != _cfg.TESTNET_MARGIN_USDT)
+    changed = body.enabled != _cfg.TESTNET_TRADING_ENABLED
     if changed:
-        _cfg.TESTNET_TRADING_ENABLED = enabled
-        _cfg.TESTNET_MARGIN_USDT = margin
-        _cfg.save_testnet_trading(enabled, margin)
-        logger.info(f"[TESTNET] trading {'ON' if enabled else 'OFF'}, margin {margin:g} USDT per trade")
-        await broadcast_event({"type": "config_changed", "key": "testnet_trading", "value": {"enabled": enabled, "margin_usdt": margin}})
-    return {"testnet_trading_enabled": enabled, "testnet_margin_usdt": margin, "changed": changed}
+        _cfg.TESTNET_TRADING_ENABLED = body.enabled
+        _cfg.save_testnet_trading(body.enabled)
+        logger.info(f"[TESTNET] trading {'ON' if body.enabled else 'OFF'}")
+        await broadcast_event({"type": "config_changed", "key": "testnet_trading", "value": {"enabled": body.enabled}})
+    return {"testnet_trading_enabled": body.enabled, "changed": changed}
 
 
 class TestnetPairIn(BaseModel):
     ticker: str
-    enabled: Optional[bool] = None
-    margin_usdt: Optional[float] = Field(None, ge=_cfg.TESTNET_MARGIN_MIN, le=_cfg.TESTNET_MARGIN_MAX)
-    use_default_margin: bool = False          # true = drop the pair's own margin, use the default one
+    margin_usdt: float = Field(..., ge=0, le=_cfg.TESTNET_MARGIN_MAX)   # 0 = this pair is not traded
 
 
 @app.post("/api/config/testnet-pair")
 async def set_testnet_pair(body: TestnetPairIn):
-    """Per-pair testnet settings: the pair's own switch (it trades only if the header switch is ON too)
-    and its own margin per trade (or back to the default one). Open trades are still managed either way."""
+    """Margin per trade of one pair on the testnet; 0 = the pair is not traded (the header switch must be ON too).
+    Open trades are still managed either way."""
     if body.ticker not in _cfg.TICKERS:
         raise HTTPException(404, f"{body.ticker} is not a tracked pair")
-    cur = dict(_cfg.TESTNET_PAIRS.get(body.ticker) or {"enabled": True, "margin_usdt": None})
-    if body.enabled is not None:
-        cur["enabled"] = body.enabled
-    if body.use_default_margin:
-        cur["margin_usdt"] = None
-    elif body.margin_usdt is not None:
-        cur["margin_usdt"] = float(body.margin_usdt)
-    _cfg.TESTNET_PAIRS[body.ticker] = cur
-    _cfg.save_testnet_trading(_cfg.TESTNET_TRADING_ENABLED, _cfg.TESTNET_MARGIN_USDT)
-    logger.info(f"[TESTNET] {body.ticker}: {'on' if cur['enabled'] else 'off'}, margin {cur['margin_usdt'] if cur['margin_usdt'] is not None else 'default'}")
-    await broadcast_event({"type": "config_changed", "key": "testnet_pair", "value": {"ticker": body.ticker, **cur}})
-    return {"ticker": body.ticker, **cur}
+    m = float(body.margin_usdt)
+    if 0 < m < _cfg.TESTNET_MARGIN_MIN:
+        raise HTTPException(422, f"margin must be 0 (off) or {_cfg.TESTNET_MARGIN_MIN:g}..{_cfg.TESTNET_MARGIN_MAX:g} USDT")
+    _cfg.TESTNET_PAIRS[body.ticker] = m
+    _cfg.save_testnet_trading(_cfg.TESTNET_TRADING_ENABLED)
+    logger.info(f"[TESTNET] {body.ticker}: margin {m:g} USDT" + (" (not traded)" if m == 0 else ""))
+    await broadcast_event({"type": "config_changed", "key": "testnet_pair", "value": {"ticker": body.ticker, "margin_usdt": m}})
+    return {"ticker": body.ticker, "margin_usdt": m}
 
 
 @app.post("/api/testnet/test")

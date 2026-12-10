@@ -1184,45 +1184,40 @@ INTRABAR_CHECK_ENABLED = load_intrabar_check()
 # It never touches the real exchange: the client is built in sandbox mode and refuses to run
 # if the futures URL is not a testnet one. Keys come from the container environment
 # (GATE_TESTNET_KEY / GATE_TESTNET_SECRET), never from a file.
-#   enabled     - the header switch; OFF = no NEW testnet trades (open ones keep being managed)
-#   margin_usdt - margin put into EACH testnet trade; the position size is margin x leverage
+#   enabled - the header switch; OFF = no NEW testnet trades (open ones keep being managed)
+#   pairs   - margin per trade for EACH tracked pair (the position size is margin x leverage);
+#             0 = this pair is not traded. There is no common margin.
 TESTNET_TRADING_FILE = os.path.join(DATA_DIR, "testnet_trading.json")
 TESTNET_MARGIN_MIN = 1.0
 TESTNET_MARGIN_MAX = 100000.0
 
 def load_testnet_trading() -> dict:
-    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "margin_usdt": 100.0, "pairs": {}})
+    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "pairs": {}, "margin_usdt": None})
 
-def save_testnet_trading(enabled: bool, margin_usdt: float, pairs: Optional[dict] = None):
-    """`pairs` = per-pair overrides {ticker: {"enabled": bool, "margin_usdt": float | None}}; None keeps the current ones."""
-    safe_json_save(TESTNET_TRADING_FILE, {"enabled": bool(enabled), "margin_usdt": float(margin_usdt),
-                                          "pairs": TESTNET_PAIRS if pairs is None else pairs})
+def save_testnet_trading(enabled: bool, pairs: Optional[dict] = None):
+    safe_json_save(TESTNET_TRADING_FILE, {"enabled": bool(enabled), "pairs": dict(TESTNET_PAIRS if pairs is None else pairs)})
 
 def _clean_testnet_pairs(raw) -> dict:
     out = {}
     for tk, v in (raw.items() if isinstance(raw, dict) else []):
-        if not isinstance(v, dict):
-            continue
-        m = v.get("margin_usdt")
         try:
-            m = None if m is None else min(max(float(m), TESTNET_MARGIN_MIN), TESTNET_MARGIN_MAX)
+            m = float(v)
         except (TypeError, ValueError):
-            m = None
-        out[str(tk)] = {"enabled": bool(v.get("enabled", True)), "margin_usdt": m}
+            continue
+        out[str(tk)] = 0.0 if m < TESTNET_MARGIN_MIN else min(m, TESTNET_MARGIN_MAX)
     return out
 
 _testnet_cfg = load_testnet_trading()
-TESTNET_TRADING_ENABLED = _testnet_cfg["enabled"]
-TESTNET_MARGIN_USDT = min(max(float(_testnet_cfg["margin_usdt"]), TESTNET_MARGIN_MIN), TESTNET_MARGIN_MAX)
-# Per-pair overrides on top of the header switch / default margin: a pair trades only if the header
-# switch is ON AND the pair is not switched off; a pair without its own margin uses the default one.
+TESTNET_TRADING_ENABLED = bool(_testnet_cfg.get("enabled", False))
 TESTNET_PAIRS = _clean_testnet_pairs(_testnet_cfg.get("pairs"))
+if _testnet_cfg.get("margin_usdt") is not None:        # older file with ONE common margin: every pair starts with it, then it is dropped
+    _legacy = _clean_testnet_pairs({"x": _testnet_cfg["margin_usdt"]}).get("x", 0.0)
+    for _t in TICKERS:
+        TESTNET_PAIRS.setdefault(_t, _legacy)
 
-def testnet_pair_settings(ticker: str):
-    """(trade this pair?, margin per trade) after the per-pair overrides; the header switch is applied by the caller."""
-    p = TESTNET_PAIRS.get(ticker) or {}
-    m = p.get("margin_usdt")
-    return bool(p.get("enabled", True)), float(TESTNET_MARGIN_USDT if m is None else m)
+def testnet_pair_margin(ticker: str) -> float:
+    """Margin per trade for this pair; 0 = not traded (the header switch is applied by the caller)."""
+    return float(TESTNET_PAIRS.get(ticker, 0.0))
 
 # =====================================================================
 # 🤖  AI VERDICT (Gemini second opinion — INFORMATIONAL ONLY)
