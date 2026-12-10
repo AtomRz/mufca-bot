@@ -994,10 +994,10 @@ COOLDOWN_BARS = 2
 # label "sl" - not "sl_after_tp1", which banked half the position). Defaults to
 # COOLDOWN_BARS, so nothing changes until it is raised. Why it exists: raw signal
 # history showed re-entries within 5 bars of an SL exit doing worse than other
-# re-entries (20 trades, small sample). tools/cooldown_sl_ab.py replays the CURRENT
-# filter sets with different values: on BTC/ETH 1h+4h (9990 bars, fee 0.10%) no value
-# from 3 to 10 beat the default beyond noise (pooled best +9.7 net on 459 trades,
-# |z| < 1 per pair). Leave it at COOLDOWN_BARS unless a fresh run says otherwise.
+# re-entries (20 trades, small sample). A one-off replay of the CURRENT filter sets with
+# different values (BTC/ETH 1h+4h, 9990 bars, fee 0.10%) found no value from 3 to 10 that
+# beat the default beyond noise (pooled best +9.7 net on 459 trades, |z| < 1 per pair).
+# Leave it at COOLDOWN_BARS unless a fresh measurement says otherwise.
 COOLDOWN_AFTER_SL_BARS = COOLDOWN_BARS
 
 
