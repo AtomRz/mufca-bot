@@ -83,6 +83,7 @@ import spread
 import shock_guard
 import market_hours
 import ai_filter
+import news_feed
 import testnet_trader
 import app_version
 import shadow as shadow_mod
@@ -2425,6 +2426,14 @@ async def ai_test():
     is the model reachable, does the answer parse. Never raises — failures come back
     as {ok: false, status, message} (Discord twin: !ai test)."""
     return await ai_filter.test_connection()
+
+
+@app.post("/api/ai/news-test")
+async def ai_news_test():
+    """Forces a re-read of every RSS news feed now (ignoring the cache) and reports each
+    one: {ok, sources: [{name, ok, count, latency_s, status}]}. Never raises
+    (Discord twin: !ai news test)."""
+    return await news_feed.test_feeds()
 
 
 @app.get("/api/ai/stats")
