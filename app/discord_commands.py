@@ -70,6 +70,7 @@ import derivatives
 import spread
 import sim_jobs
 import ai_filter
+import news_feed
 from state import (
     load_signals_history,
     save_signals_history,
@@ -4268,20 +4269,35 @@ def _ai_status_text() -> str:
     return (
         f"🤖 **AI verdict** — {'ON' if s['enabled'] else 'OFF'} (informational only, gates nothing)\n"
         f"API key: {key}\n"
-        f"Model: `{s['model']}` · timeout: {s['timeout_s']}s · Google Search grounding (news): "
-        f"{'on' if s['grounding'] else 'off'}\n"
-        f"Check: `!ai test` · change: `!ai on|off` · `!ai grounding on|off` · `!ai model <code>` · `!ai timeout <seconds>` · results: `!aistats`"
+        f"Model: `{s['model']}` · timeout: {s['timeout_s']}s\n"
+        f"News: RSS headlines (free, no key) {'on' if s['news'] else 'off'} · "
+        f"Google Search grounding {'on' if s['grounding'] else 'off'}\n"
+        f"Check: `!ai test` · `!ai news test` · change: `!ai on|off` · `!ai news on|off` · `!ai grounding on|off` · "
+        f"`!ai model <code>` · `!ai timeout <seconds>` · results: `!aistats`"
     )
 
 
 @core.bot.command(name="ai")
 async def ai_cmd(ctx, action: str = "", value: str = ""):
-    """!ai — status; !ai test; !ai on|off; !ai grounding on|off; !ai model <code>; !ai timeout <seconds>.
-    Settings of the Gemini second opinion shown next to each signal (see ai_filter.py)."""
+    """!ai — status; !ai test; !ai on|off; !ai news on|off|test; !ai grounding on|off; !ai model <code>; !ai timeout <seconds>.
+    Settings of the Gemini second opinion shown next to each signal (see ai_filter.py, news_feed.py)."""
     a, v = action.lower(), value.lower()
     try:
         if a in ("on", "off"):
             _cfg.update_ai_filter(enabled=(a == "on"))
+        elif a == "news" and v in ("on", "off"):
+            _cfg.update_ai_filter(news=(v == "on"))
+        elif a == "news" and v == "test":
+            async with ctx.typing():
+                r = await news_feed.test_feeds()
+            lines = [f"{'✅' if r['ok'] else '❌'} **News feeds** — {sum(1 for x in r['sources'] if x['ok'])}/{len(r['sources'])} answering"]
+            for x in r["sources"]:
+                detail = f"{x['count']} items · {x['latency_s']}s" if x["ok"] else x["status"]
+                lines.append(f"{'🟢' if x['ok'] else '🔴'} {x['name']} — {detail}")
+            if not r["ok"]:
+                lines.append("⚠️ No feed answered: verdicts are still requested, but without news (news risk → unknown).")
+            await ctx.send("\n".join(lines))
+            return
         elif a == "grounding" and v in ("on", "off"):
             _cfg.update_ai_filter(grounding=(v == "on"))
         elif a == "model" and value:
@@ -4302,7 +4318,7 @@ async def ai_cmd(ctx, action: str = "", value: str = ""):
             await ctx.send("\n".join(lines))
             return
         elif a:
-            await ctx.send("Usage: `!ai` · `!ai test` · `!ai on|off` · `!ai grounding on|off` · `!ai model <code>` · `!ai timeout <seconds>`")
+            await ctx.send("Usage: `!ai` · `!ai test` · `!ai on|off` · `!ai news on|off|test` · `!ai grounding on|off` · `!ai model <code>` · `!ai timeout <seconds>`")
             return
         await ctx.send(_ai_status_text())
     except Exception as e:
