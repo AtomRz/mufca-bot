@@ -75,6 +75,8 @@ export default function AiPanel({ lastEvent, config, onConfigChanged }) {
   const [model, setModel] = useState('')
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
+  const [newsTesting, setNewsTesting] = useState(false)
+  const [newsResult, setNewsResult] = useState(null)
 
   const ai = config?.ai_filter
   const timeoutOptions = config?.ai_timeout_options ?? [10, 15, 25, 40, 60]
@@ -126,6 +128,19 @@ export default function AiPanel({ lastEvent, config, onConfigChanged }) {
       setTestResult({ ok: false, status: 'error', message: e.message, warnings: [] })
     } finally {
       setTesting(false)
+    }
+  }
+
+  // Re-reads every RSS news feed right now — shows which ones answer from this host.
+  const runNewsTest = async () => {
+    setNewsTesting(true)
+    setNewsResult(null)
+    try {
+      setNewsResult(await api.testAiNews())
+    } catch (e) {
+      setNewsResult({ ok: false, sources: [], error: e.message })
+    } finally {
+      setNewsTesting(false)
     }
   }
 
@@ -197,6 +212,31 @@ export default function AiPanel({ lastEvent, config, onConfigChanged }) {
             {(testResult.warnings || []).map((w) => (
               <div key={w} style={{ color: 'var(--accent)', marginTop: 2 }}>⚠ {w}</div>
             ))}
+          </div>
+        )}
+        <div className="field">
+          <label title={t('Re-reads every RSS news feed right now (ignoring the cache) and shows which ones answer from this server and how many headlines they gave.')}>{t('News feeds')}</label>
+          <button className="btn" disabled={busy || newsTesting} onClick={runNewsTest}>
+            {newsTesting ? t('Testing…') : t('Test')}
+          </button>
+        </div>
+        {newsResult && (
+          <div style={{ fontSize: 13, marginTop: 4 }}>
+            <div style={{ color: newsResult.ok ? 'var(--long)' : 'var(--short)', fontWeight: 600 }}>
+              {newsResult.ok ? '✓ OK' : t('✗ Failed')}
+              {newsResult.sources.length > 0 && <span style={{ color: 'var(--text-dim)', fontWeight: 400 }}>
+                {` · ${t('Feeds answering: {ok}/{total}', { ok: newsResult.sources.filter((s) => s.ok).length, total: newsResult.sources.length })}`}
+              </span>}
+            </div>
+            {newsResult.error && <div style={{ color: 'var(--short)', marginTop: 2 }}>{newsResult.error}</div>}
+            {newsResult.sources.map((s) => (
+              <div key={s.name} style={{ color: s.ok ? 'var(--text-dim)' : 'var(--short)', marginTop: 2 }}>
+                {s.ok ? '●' : '○'} {s.name} — {s.ok ? t('{count} items · {lat}s', { count: s.count, lat: s.latency_s }) : s.status}
+              </div>
+            ))}
+            {!newsResult.ok && !newsResult.error && (
+              <div style={{ color: 'var(--accent)', marginTop: 2 }}>⚠ {t('No feed answered: verdicts are still requested, but without news (news risk → unknown).')}</div>
+            )}
           </div>
         )}
       </div>

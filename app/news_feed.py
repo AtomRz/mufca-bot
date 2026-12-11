@@ -35,11 +35,14 @@ logger = logging.getLogger(__name__)
 
 # (name, url) — public feeds, no key needed. A source that changes its URL or starts
 # refusing requests only drops out; `!ai news test` shows which ones answer.
+# (CoinDesk answered HTTP 429 and Decrypt timed out from the production host, so both were dropped.)
 SOURCES = (
-    ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
     ("Cointelegraph", "https://cointelegraph.com/rss"),
-    ("Decrypt", "https://decrypt.co/feed"),
     ("The Block", "https://www.theblock.co/rss.xml"),
+    ("CryptoSlate", "https://cryptoslate.com/feed/"),
+    ("CryptoPotato", "https://cryptopotato.com/feed/"),
+    ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed"),
+    ("Blockworks", "https://blockworks.co/feed"),
 )
 
 _CACHE_TTL_S = 600            # refresh at most every 10 minutes
