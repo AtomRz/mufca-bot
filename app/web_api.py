@@ -2406,6 +2406,7 @@ class AiFilterIn(BaseModel):
     model: Optional[str] = Field(None, min_length=3, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
     timeout_s: Optional[int] = Field(None, ge=5, le=120)
     grounding: Optional[bool] = None
+    news: Optional[bool] = None
 
 
 @app.post("/api/config/ai-filter")
@@ -2413,7 +2414,7 @@ async def set_ai_filter(body: AiFilterIn):
     """Live settings of the AI verdict (Gemini second opinion, informational only —
     see config.py AI VERDICT and ai_filter.py). No restart needed."""
     settings = _cfg.update_ai_filter(enabled=body.enabled, model=body.model,
-                                     timeout_s=body.timeout_s, grounding=body.grounding)
+                                     timeout_s=body.timeout_s, grounding=body.grounding, news=body.news)
     await broadcast_event({"type": "config_changed", "key": "ai_filter", "value": settings})
     return settings
 

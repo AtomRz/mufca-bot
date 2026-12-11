@@ -148,6 +148,12 @@ export default function AiPanel({ lastEvent, config, onConfigChanged }) {
           <Toggle checked={ai.enabled} disabled={busy} onChange={(v) => change({ enabled: v })} />
         </div>
         <div className="toggle-row">
+          <span className="row-label" title={t('The bot collects crypto headlines itself from free public RSS feeds (no key) and gives them to Gemini as text. Cached; if the feeds are down the verdict is still requested, just without news. Works with or without Google Search grounding.')}>
+            {t('News headlines (free RSS)')}
+          </span>
+          <Toggle checked={ai.news !== false} disabled={busy} onChange={(v) => change({ news: v })} />
+        </div>
+        <div className="toggle-row">
           <span className="row-label" title={t('Lets Gemini search Google for recent news and events (the news risk field). Google bills it per search query after a monthly free allowance; off = the verdict is based only on the numbers sent.')}>
             {t('Google Search grounding (news)')}
           </span>

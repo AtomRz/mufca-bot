@@ -1236,8 +1236,12 @@ def testnet_pair_margin(ticker: str) -> float:
 # timeout_s  — hard limit for the whole request (grounded requests are slower)
 # grounding  — let Gemini use Google Search for news/events (the news_risk field).
 #              Billed per search query by Google (see their pricing page).
+# news       — the bot collects headlines itself from free public RSS feeds (news_feed.py,
+#              no keys) and puts them in the prompt as text. Cached, with a short timeout;
+#              when the feeds are down the verdict is still requested, without news
+#              (news_risk then comes back "unknown"). Independent of `grounding`.
 AI_FILTER_FILE = os.path.join(DATA_DIR, "ai_filter.json")
-AI_FILTER_DEFAULTS = {"enabled": True, "model": "gemini-3.5-flash-lite", "timeout_s": 60, "grounding": False}
+AI_FILTER_DEFAULTS = {"enabled": True, "model": "gemini-3.5-flash-lite", "timeout_s": 60, "grounding": False, "news": True}
 AI_TIMEOUT_OPTIONS = (10, 15, 25, 40, 60)
 
 def load_ai_filter() -> dict:
@@ -1252,6 +1256,7 @@ def save_ai_filter(cfg: dict):
         "model": str(cfg["model"]).strip() or AI_FILTER_DEFAULTS["model"],
         "timeout_s": int(cfg["timeout_s"]),
         "grounding": bool(cfg["grounding"]),
+        "news": bool(cfg["news"]),
     })
 
 _ai_cfg = load_ai_filter()
@@ -1259,18 +1264,19 @@ AI_FILTER_ENABLED = _ai_cfg["enabled"]
 AI_MODEL = _ai_cfg["model"]
 AI_TIMEOUT_S = _ai_cfg["timeout_s"]
 AI_GROUNDING = _ai_cfg["grounding"]
+AI_NEWS = _ai_cfg["news"]
 
 def ai_filter_settings() -> dict:
     """Current AI verdict settings as one dict (what the web API returns)."""
     return {
         "enabled": AI_FILTER_ENABLED, "model": AI_MODEL, "timeout_s": AI_TIMEOUT_S,
-        "grounding": AI_GROUNDING, "has_key": bool(GEMINI_API_KEY),
+        "grounding": AI_GROUNDING, "news": AI_NEWS, "has_key": bool(GEMINI_API_KEY),
     }
 
-def update_ai_filter(enabled=None, model=None, timeout_s=None, grounding=None) -> dict:
+def update_ai_filter(enabled=None, model=None, timeout_s=None, grounding=None, news=None) -> dict:
     """Changes the AI verdict settings live (None = leave as is), persists them and
     returns the new settings. Shared by the web endpoint and the !ai command."""
-    global AI_FILTER_ENABLED, AI_MODEL, AI_TIMEOUT_S, AI_GROUNDING
+    global AI_FILTER_ENABLED, AI_MODEL, AI_TIMEOUT_S, AI_GROUNDING, AI_NEWS
     if enabled is not None:
         AI_FILTER_ENABLED = bool(enabled)
     if model is not None and str(model).strip():
@@ -1279,8 +1285,10 @@ def update_ai_filter(enabled=None, model=None, timeout_s=None, grounding=None) -
         AI_TIMEOUT_S = max(5, min(120, int(timeout_s)))
     if grounding is not None:
         AI_GROUNDING = bool(grounding)
+    if news is not None:
+        AI_NEWS = bool(news)
     save_ai_filter({"enabled": AI_FILTER_ENABLED, "model": AI_MODEL,
-                    "timeout_s": AI_TIMEOUT_S, "grounding": AI_GROUNDING})
+                    "timeout_s": AI_TIMEOUT_S, "grounding": AI_GROUNDING, "news": AI_NEWS})
     return ai_filter_settings()
 
 # =====================================================================
