@@ -19,6 +19,12 @@ Method (the same bar-by-bar rules as the backtest / autopsy replay):
     charge (slip_pct, default 0.03% of price on the remainder); the live fixed stop gets none;
   * the baseline replay is checked against what the backtest recorded (check.mismatch > 0 => do not trust).
 
+Second study, the exit grid (`grid` in the result): the same trades replayed with a farther fixed TP2
+(multiples of TP1) and a higher stop after TP1 (fraction of the way to TP1), no trailing. Every cell is
+compared with the current exits replayed under the same slippage rule; a stop fill after TP1 is charged
+slip_pct, and a TP1 bar that closes beyond the moved stop counts as stopped (the stop was crossed after TP1).
+A cell "helps" only if it earns more in BOTH windows AND still has a gain once the five best trades are removed.
+
 A variant "helps" a pair/timeframe only if it earns more than the current exits in BOTH the older 60% and the
 newest 40% of the history; the cross-pair check keeps the ones that help EVERY pair of one timeframe. The
 share of the gain that comes from the five best trades is shown too: a gain made of a handful of runners
@@ -171,6 +177,120 @@ def analyze_pair(S: Dict, triggers: List[Dict], taken: List[Dict], fee: float, s
     }
 
 
+GRID_TP2 = (None, 2.0, 2.5, 3.0, 4.0)  # TP2 as a multiple of TP1; None = the trade's own (current) TP2
+GRID_FRACS = (0.75, 0.9)               # stop after TP1 as a fraction of the way to TP1, besides the live one
+
+
+def replay_grid(S: Dict, t: Dict, k2: Optional[float], frac: float, hold: int, slip_pct: float = 0.0,
+                close_check: bool = True) -> Optional[float]:
+    """Fixed-TP2 replay, % of entry: half closes at TP1, the other half at TP2 / the moved stop / the horizon.
+    k2=None keeps the trade's own TP2. close_check: the TP1 bar closing beyond the moved stop means the stop was
+    crossed after TP1 was touched, so it is taken. Returns pnl or None when the bars are not there."""
+    i = int(t["idx"])
+    n = len(S["close"])
+    entry = float(S["close"][i])
+    if entry <= 0 or i + 1 >= n:
+        return None
+    long_ = t["side"] == "long"
+    sl, tp1 = float(t["sl_pct"]), float(t["tp1_pct"])
+    tp2 = float(t["tp2_pct"]) if k2 is None else k2 * tp1
+    stop_win = (tp1 + frac * tp1 - slip_pct) / 2
+    reached = False
+    last = min(i + hold, n - 1)
+    for j in range(i + 1, last + 1):
+        h, l = float(S["high"][j]), float(S["low"][j])
+        fav = ((h - entry) if long_ else (entry - l)) / entry * 100
+        adv = ((entry - l) if long_ else (h - entry)) / entry * 100
+        if not reached:
+            if fav >= tp1 and fav < tp2 and adv >= sl:
+                return stop_win
+            if adv >= sl:
+                return -sl
+            if fav >= tp2:
+                return (tp1 + tp2) / 2
+            if fav >= tp1:
+                reached = True
+                if close_check:
+                    c = float(S["close"][j])
+                    cf = ((c - entry) if long_ else (entry - c)) / entry * 100
+                    if cf < frac * tp1:
+                        return stop_win
+        else:
+            if adv >= -frac * tp1:
+                return stop_win
+            if fav >= tp2:
+                return (tp1 + tp2) / 2
+    c = float(S["close"][last])
+    rem = ((c - entry) if long_ else (entry - c)) / entry * 100
+    return (tp1 + rem) / 2 if reached else rem
+
+
+def _grid_cell(S: Dict, trades: List[Dict], k2: Optional[float], frac: float, base_frac: float, slip: float,
+               cutoff: int, n_bars: int) -> Dict:
+    hold = _cfg.MAX_HOLD_BARS
+    rows: List[Tuple[int, float]] = []  # (idx, variant - current under the same slip rule)
+    for t in trades:
+        if not (t.get("sl_pct") and t.get("tp1_pct") and t.get("tp2_pct")):
+            continue
+        a = replay_grid(S, t, k2, frac, hold, slip)
+        b = replay_grid(S, t, None, base_frac, hold, slip)
+        if a is None or b is None:
+            continue
+        rows.append((int(t["idx"]), a - b))
+    d = [x for _i, x in rows]
+    cnt = len(d)
+    gain = sum(d)
+    mean = gain / cnt if cnt else 0.0
+    sd = math.sqrt(sum((x - mean) ** 2 for x in d) / (cnt - 1)) if cnt > 1 else 0.0
+    top5 = sum(sorted((x for x in d if x > 0), reverse=True)[:5])
+    d_early = sum(x for i, x in rows if i < cutoff)
+    d_late = sum(x for i, x in rows if i >= cutoff)
+    quarters = [0.0, 0.0, 0.0, 0.0]
+    for i, x in rows:
+        quarters[min(3, int(i / max(1, n_bars) * 4))] += x
+    wo_top5 = gain - top5
+    if d_early > 0 and d_late > 0 and wo_top5 > 0:
+        verdict = "helps"
+    elif d_early < 0 and d_late < 0:
+        verdict = "hurts"
+    else:
+        verdict = "mixed"
+    return {
+        "tp2": k2, "frac": frac, "is_current": k2 is None and abs(frac - base_frac) < 1e-9, "n": cnt,
+        "gain": round(gain, 4), "z": round(mean / (sd / math.sqrt(cnt)), 2) if sd > 0 else None,
+        "d_early": round(d_early, 4), "d_late": round(d_late, 4),
+        "top5_share": round(top5 / gain, 2) if gain > 0 else None, "gain_without_top5": round(wo_top5, 4),
+        "quarters": [round(q, 4) for q in quarters], "verdict": verdict,
+    }
+
+
+def analyze_grid(S: Dict, triggers: List[Dict], taken: List[Dict], slip: float, cutoff: int, tp1_frac: float,
+                 n_bars: int) -> Dict:
+    fracs = sorted({round(tp1_frac, 4)} | set(GRID_FRACS))
+    cells = [(k2, f) for k2 in GRID_TP2 for f in fracs]
+    return {
+        "tp2_values": list(GRID_TP2), "fracs": fracs, "live_frac": tp1_frac,
+        "taken": [_grid_cell(S, taken, k2, f, tp1_frac, slip, cutoff, n_bars) for k2, f in cells],
+        "all": [_grid_cell(S, triggers, k2, f, tp1_frac, slip, cutoff, n_bars) for k2, f in cells],
+    }
+
+
+def grid_consistency(results: Dict[str, Dict[str, Dict]]) -> List[Dict]:
+    """Grid cells that 'help' on EVERY pair of one timeframe (taken trades; needs 2+ pairs on that timeframe)."""
+    by_tf: Dict[str, Dict[Tuple, Dict[str, str]]] = {}
+    for ticker, per_tf in results.items():
+        for tf, r in per_tf.items():
+            for c in r["grid"]["taken"]:
+                if not c["is_current"]:
+                    by_tf.setdefault(tf, {}).setdefault((c["tp2"], c["frac"]), {})[ticker] = c["verdict"]
+    out: List[Dict] = []
+    for tf, cells in by_tf.items():
+        for (k2, frac), per_pair in cells.items():
+            if len(per_pair) >= 2 and all(v == "helps" for v in per_pair.values()):
+                out.append({"tf": tf, "tp2": k2, "frac": frac, "pairs": sorted(per_pair)})
+    return out
+
+
 def cross_consistency(results: Dict[str, Dict[str, Dict]]) -> List[Dict]:
     """Variants that 'help' on EVERY pair of one timeframe (taken trades; needs 2+ pairs on that timeframe)."""
     by_tf: Dict[str, Dict[str, Dict[str, str]]] = {}
@@ -257,6 +377,7 @@ async def run_trailsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[st
         taken = _sig.replay_filter_set(triggers, _sig.current_filter_flags(t, f), f)
         try:
             r = await asyncio.to_thread(analyze_pair, series, triggers, taken, fee, slip, cutoff, tp1_frac)
+            r["grid"] = await asyncio.to_thread(analyze_grid, series, triggers, taken, slip, cutoff, tp1_frac, n_bars)
         except Exception as e:
             logger.error(f"run_trailsim: analysis error for {t} {f}: {e}", exc_info=True)
             skipped.append({"ticker": t, "tf": f, "reason": f"analysis failed: {e}"})
@@ -267,4 +388,4 @@ async def run_trailsim(exchange: ccxt.Exchange, tickers: List[str], tfs: List[st
     return {"fee_pct": fee, "slip_pct": slip, "train_fraction": _cfg.AUTOTUNE_TRAIN_FRACTION,
             "tp1_frac": tp1_frac, "max_hold": _cfg.MAX_HOLD_BARS,
             "bar_coverage": bar_coverage, "skipped": skipped, "results": results,
-            "consistent": cross_consistency(results)}
+            "consistent": cross_consistency(results), "grid_consistent": grid_consistency(results)}
