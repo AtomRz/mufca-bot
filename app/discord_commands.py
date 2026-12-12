@@ -160,6 +160,7 @@ async def help_cmd(ctx):
         "`!autopsy [pair] [tf] [bars] [swing=N]` — what the indicators showed at LOSING signals and at MISSED reversals (swings ≥ N×ATR, default 3): which states lose more, which turns got no signal and why. Measurement only, nothing is changed",
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
+        "`!trailsim [pair] [tf] [bars] [slip=0.03]` — would a trailing stop on the second half (after TP1) beat the fixed TP2? Replays the taken trades with several ATR trails, net PnL per pair/timeframe, older 60% vs newest 40%, share of the gain from the 5 best trades. Measurement only, nothing is changed",
         "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default), trend/pullback, liquidity sweeps (+FVG), NYSE-open range breakout; `maker` = best-case 0.03% fee, no slippage. Net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
         "`!testnet [on|off|pair <ETH|BTC> <USDT, 0 = off>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade of each pair (0 = not traded) and the on-exchange stop check (leverage = the signal's recommended one), a keys/balance check, totals",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
@@ -3215,6 +3216,116 @@ async def htfsim_cmd(ctx, *args):
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"htfsim command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Error: {e}")
+
+
+_TRAIL_VERDICT = {"helps": "✅", "hurts": "❌", "mixed": "🟨"}
+
+
+def _trailsim_lines(result: dict) -> list:
+    """Discord text of trailsim.run_trailsim(): per pair/timeframe one line per trailing variant."""
+    lines = []
+    for ticker, per_tf in result["results"].items():
+        for tf, r in per_tf.items():
+            chk = r["check"]
+            warn = f" ⚠️ replay differs from the backtest on {chk['mismatch']}/{chk['replayed']} trades" if chk["mismatch"] else ""
+            b = r["baseline"]
+            lines.append(f"\n**{ticker} {tf}** — current exits: {b['n']} taken trades, net {b['total']:+.2f}%, "
+                         f"avg {b['avg']:+.3f}%{warn}")
+            for v in r["taken"]:
+                z = f", z={v['z']:+.1f}" if v["z"] is not None else ""
+                top = f", top-5 trades = {v['top5_share']:.0%} of the gain" if v["top5_share"] is not None else ""
+                lines.append(
+                    f"• {v['name']}: {v['gain']:+.2f}%{z} (n={v['n']}, better {v['better']} / worse {v['worse']}){top}"
+                    f"  [early {v['d_early']:+.2f}% | late {v['d_late']:+.2f}%] {_TRAIL_VERDICT[v['verdict']]}")
+            allv = {v["name"]: v for v in r["all"]}
+            if allv:
+                lines.append("   all raw triggers: " + " · ".join(
+                    f"{n.replace(', no TP2', '')} {v['gain']:+.1f}% {_TRAIL_VERDICT[v['verdict']]}" for n, v in allv.items()))
+    cons = result.get("consistent") or []
+    if cons:
+        lines.append("\n🔗 **Beats the current exits in both windows on every pair of the same timeframe:**")
+        for c in cons:
+            lines.append(f"✅ {c['tf']}: {c['variant']} ({', '.join(c['pairs'])})")
+    else:
+        lines.append("\nNo variant beats the current exits in both windows on every pair of a timeframe.")
+    return lines
+
+
+@core.bot.command(name="trailsim", aliases=["trailcheck"])
+async def trailsim_cmd(ctx, *args):
+    """
+    Would a trailing stop on the second half of the position beat the fixed TP2? MEASUREMENT ONLY - nothing
+    is applied. Today TP1 banks half, the stop moves to entry + TP1_SL_FRACTION x TP1 and the rest waits for TP2.
+    This replays the pair's taken trades (current filter set) bar by bar with a trailing stop after TP1
+    (best excursion - m x ATR, m = 1.5 / 2 / 3, with or without the fixed TP2, 20 or 40 bars) and compares the
+    net PnL (fee per trade, slippage on the trailing fills) with the recorded exits in the older 60% and the
+    newest 40% of the history. A variant is ✅ only if it earns more in BOTH windows; the share of the gain made
+    by the five best trades is shown - a gain made of a few runners is not a rule. All raw triggers are
+    replayed too as a robustness check.
+
+    Usage: !trailsim [pair] [tf] [bars] [slip=0.03]
+      !trailsim                - every pair and timeframe, 9900 bars
+      !trailsim ETH/USDT 4h    - one pair and timeframe
+      !trailsim slip=0.1       - slippage per trailing fill, % of price (0..1)
+    Shares the one-at-a-time simulation slot with !autopsy / !tp1sim / !htfsim / !filtersim / !indoptim.
+    """
+    import trailsim
+    ticker = tf = ""
+    num_bars = 9900
+    slip = trailsim.DEFAULT_SLIP_PCT
+    for a in args:
+        if a.lower().startswith("slip="):
+            try:
+                slip = float(a.split("=", 1)[1])
+            except ValueError:
+                await ctx.send(f"❌ `{a}` is not a number.")
+                return
+            if not 0 <= slip <= 1:
+                await ctx.send("❌ slip must be between 0 and 1 (% of price).")
+                return
+        elif a.upper() in TICKERS:
+            ticker = a.upper()
+        elif a.lower() in TIMEFRAMES:
+            tf = a.lower()
+        elif a.isdigit():
+            num_bars = _clamp_bars(int(a))
+        else:
+            await ctx.send(f"❌ Don't know `{a}` — expected a tracked pair, timeframe, bar count or `slip=0.03`.")
+            return
+
+    exchange = core._exchange_ref
+    if exchange is None:
+        await ctx.send("❌ Not connected to the exchange yet.")
+        return
+    scope_tickers = [ticker] if ticker else list(TICKERS)
+    scope_tfs = [tf] if tf else list(TIMEFRAMES)
+
+    try:
+        result = await _run_sim_job(
+            ctx, "trailsim", {"ticker": ticker or None, "tf": tf or None, "num_bars": num_bars, "slip": slip},
+            lambda progress: trailsim.run_trailsim(exchange, scope_tickers, scope_tfs, num_bars, progress=progress,
+                                                   slip_pct=slip),
+            intro=(f"⏳ Trailing-stop check: {len(scope_tickers)} pair(s) × {len(scope_tfs)} tf(s), {num_bars} bars "
+                   f"(measurement only, nothing is changed)."),
+        )
+        if result is None:
+            return
+        head = [f"**🪜 Trailing stop after TP1** — net of {result['fee_pct']}% fee per trade, {result['slip_pct']}% slippage "
+                f"on trailing fills, early window = oldest {result['train_fraction']:.0%} of the bars, late = the rest"]
+        for c in result["bar_coverage"]:
+            if c["got"] < c["requested"]:
+                head.append(f"⚠️ {c['ticker']} {c['tf']}: requested {c['requested']} bars, got {c['got']}")
+        for sk in result.get("skipped", []):
+            head.append(f"❌ {sk['ticker']} {sk['tf']}: skipped — {sk['reason']}")
+        lines = head + _trailsim_lines(result)
+        if not result["results"]:
+            lines.append("No pair/timeframe produced a result — see the reasons above.")
+        lines.append("\nNothing was applied. A trail has to be amended on the exchange after every bar and holds trades longer — "
+                     "re-run on live trades before building it.")
+        await _send_chunked(ctx, "\n".join(lines))
+    except Exception as e:
+        logger.error(f"trailsim command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
 
 

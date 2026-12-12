@@ -1093,6 +1093,31 @@ async def run_htfsim_endpoint(body: HtfSimIn):
     )
 
 
+class TrailSimIn(BaseModel):
+    ticker: Optional[str] = None
+    tf: Optional[str] = None
+    num_bars: int = Field(9900, ge=300, le=20000)
+    slip: Optional[float] = Field(None, ge=0, le=1)  # slippage per trailing fill, % of price (default 0.03)
+
+
+@app.post("/api/trailsim")
+async def run_trailsim_endpoint(body: TrailSimIn):
+    """Would a trailing stop after TP1 beat the fixed TP2 (same computation as the Discord !trailsim, both call
+    trailsim.run_trailsim()): the taken trades re-played with several ATR trails, net PnL in the early and the
+    late window per pair/timeframe. MEASUREMENT ONLY - nothing is applied or changed.
+
+    Background job, same contract as /api/autopsy: 202 + job now, poll
+    GET /api/sim-jobs/{id} for the result. 409 if another simulation is running."""
+    import trailsim
+    exchange, scope_tickers, scope_tfs = _sim_scope(body.ticker, body.tf)
+    return _start_sim_job(
+        "trailsim",
+        {"ticker": body.ticker, "tf": body.tf, "num_bars": body.num_bars, "slip": body.slip},
+        lambda progress: trailsim.run_trailsim(
+            exchange, scope_tickers, scope_tfs, body.num_bars, progress=progress, slip_pct=body.slip),
+    )
+
+
 class ScalpSimIn(BaseModel):
     ticker: Optional[str] = None
     tf: Optional[str] = None  # scalping timeframes, comma separated ("5m,15m"); default 5m and 15m
