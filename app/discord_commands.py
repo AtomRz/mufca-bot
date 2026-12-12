@@ -160,7 +160,7 @@ async def help_cmd(ctx):
         "`!autopsy [pair] [tf] [bars] [swing=N]` — what the indicators showed at LOSING signals and at MISSED reversals (swings ≥ N×ATR, default 3): which states lose more, which turns got no signal and why. Measurement only, nothing is changed",
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
-        "`!trailsim [pair] [tf] [bars] [slip=0.03]` — would a trailing stop on the second half (after TP1) beat the fixed TP2? Replays the taken trades with several ATR trails, net PnL per pair/timeframe, older 60% vs newest 40%, share of the gain from the 5 best trades. Measurement only, nothing is changed",
+        "`!trailsim [pair] [tf] [bars] [slip=0.03]` — exits after TP1: ATR trailing stops vs the fixed TP2, plus an exit grid (farther TP2 x higher stop after TP1). Replays the taken trades, net PnL per pair/timeframe, older 60% vs newest 40%, share of the gain from the 5 best trades. Measurement only, nothing is changed",
         "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default), trend/pullback, liquidity sweeps (+FVG), NYSE-open range breakout; `maker` = best-case 0.03% fee, no slippage. Net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
         "`!testnet [on|off|pair <ETH|BTC> <USDT, 0 = off>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade of each pair (0 = not traded) and the on-exchange stop check (leverage = the signal's recommended one), a keys/balance check, totals",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
@@ -3238,10 +3238,30 @@ def _trailsim_lines(result: dict) -> list:
                 lines.append(
                     f"• {v['name']}: {v['gain']:+.2f}%{z} (n={v['n']}, better {v['better']} / worse {v['worse']}){top}"
                     f"  [early {v['d_early']:+.2f}% | late {v['d_late']:+.2f}%] {_TRAIL_VERDICT[v['verdict']]}")
+            grid = r.get("grid")
+            if grid:
+                fr = grid["fracs"]
+                lines.append("   exit grid (gain vs current, taken trades; rows = TP2 as x TP1, columns = stop after TP1 as a fraction of TP1):")
+                lines.append("   " + "`TP2      " + "".join(f"{f:>13}" for f in fr) + "`")
+                for k2 in grid["tp2_values"]:
+                    cells = {c["frac"]: c for c in grid["taken"] if c["tp2"] == k2}
+                    label = "current" if k2 is None else f"{k2:g}x"
+                    row = "".join(
+                        f"{cells[f]['gain']:>+8.1f}% {_TRAIL_VERDICT[cells[f]['verdict']]}" if not cells[f]["is_current"] else f"{'—':>11}  "
+                        for f in fr)
+                    lines.append(f"   `{label:<8} {row}`")
             allv = {v["name"]: v for v in r["all"]}
             if allv:
                 lines.append("   all raw triggers: " + " · ".join(
                     f"{n.replace(', no TP2', '')} {v['gain']:+.1f}% {_TRAIL_VERDICT[v['verdict']]}" for n, v in allv.items()))
+    gcons = result.get("grid_consistent") or []
+    if gcons:
+        lines.append("\n🔗 **Exit grid — helps (both windows, still positive without the 5 best trades) on every pair of the same timeframe:**")
+        for c in gcons:
+            tp2 = "current TP2" if c["tp2"] is None else f"TP2 {c['tp2']:g}x TP1"
+            lines.append(f"✅ {c['tf']}: {tp2}, stop after TP1 at {c['frac']:g} of TP1 ({', '.join(c['pairs'])})")
+    else:
+        lines.append("\nNo exit-grid cell passes the strict rule on every pair of a timeframe.")
     cons = result.get("consistent") or []
     if cons:
         lines.append("\n🔗 **Beats the current exits in both windows on every pair of the same timeframe:**")
