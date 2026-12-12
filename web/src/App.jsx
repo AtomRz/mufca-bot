@@ -315,7 +315,6 @@ export default function App() {
         <ShockLamp shock={shock} onClick={() => setTab('status')} />
         <ShadowLamp shadow={shadow} onClick={() => setTab('insights')} />
         <div className="spacer" />
-        {chartLoading && <span className="conn-label" style={{ color: 'var(--accent)' }}>{t('loading…')}</span>}
         <NotificationsBell items={notifs} lastSeenId={lastSeenId} onSeen={markSeen} onOpen={openNotif} />
         <span className="conn-label">
           {connStatus === 'connected' ? t('live') : t(connStatus)}
@@ -343,6 +342,11 @@ export default function App() {
           </button>
         ))}
         <div className="spacer" />
+        {chartLoading && (
+          <span className="conn-label" style={{ color: 'var(--accent)', alignSelf: 'center', padding: '0 8px', whiteSpace: 'nowrap' }}>
+            {t('loading…')}
+          </span>
+        )}
         <button
           className={`tab ${tab === 'settings' ? 'active' : ''}`}
           style={{ display: 'flex', alignItems: 'center', padding: '0 16px' }}
