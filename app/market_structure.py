@@ -109,8 +109,13 @@ def calc_support_resistance(
     pivot_window: int = 10,
     max_levels: int = 4,
     ref_price: Optional[float] = None,
+    max_dist_pct: float = 12.0,
 ) -> Dict:
     """Return legacy S/R plus touch-enriched level dictionaries.
+
+    max_dist_pct: levels farther than this many percent from ref_price are dropped.
+    The 12.0 default is the signal-path behaviour (intraday charts); the web TA tab
+    passes a wider band because on 1d / 1w price can sit 30% from the nearest pivot.
 
     ref_price: price the levels are measured against. Default (None) keeps the
     historical behaviour: the second-to-last close, i.e. the last CLOSED bar of
@@ -144,8 +149,8 @@ def calc_support_resistance(
         if low.iloc[i] <= lo_window.min():
             supports.append(_safe_float(low.iloc[i]))
 
-    supports = [x for x in supports if x < last_close and _pct_distance(x, last_close) <= 12.0]
-    resistances = [x for x in resistances if x > last_close and _pct_distance(x, last_close) <= 12.0]
+    supports = [x for x in supports if x < last_close and _pct_distance(x, last_close) <= max_dist_pct]
+    resistances = [x for x in resistances if x > last_close and _pct_distance(x, last_close) <= max_dist_pct]
 
     supports_ct = _cluster_levels(supports, max_levels, last_close)
     resistances_ct = _cluster_levels(resistances, max_levels, last_close)

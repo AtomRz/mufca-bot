@@ -15,11 +15,13 @@ change when a new bar closes or a new pivot is confirmed):
     means the same thing at 3k and at 100k). A candidate is kept only if
       - at least `min_touches` pivots sit on it (within `touch_atr` x ATR%),
       - no close went beyond it (by more than `break_atr` x ATR%) and no wick
-        went beyond it (by more than `wick_atr` x ATR%, a small noise margin, so the
-        line is the outermost one: a support line lies under every low, a resistance
-        line over every high) before the last
+        went beyond it (by more than `wick_atr` x ATR%) before the last
         `break_recent` bars - the most recent bars are where a breakout may show,
       - its last touch is not stale and price is still near it.
+    Outermost rule: candidates whose wicks do not pierce them (beyond `outer_atr` x ATR%) rank
+    above every pierced candidate, whatever its touch count - a support line lies under the
+    lows, a resistance line over the highs. Pierced lines are only a fallback (within the
+    `wick_atr` cap) for a side that has no unpierced line.
  3. Pattern: the best compatible resistance + support pair (lines that do not
     cross inside their common span) is classified by slopes and convergence into
     triangle / wedge / channel / flag / range, with the apex and a
@@ -50,7 +52,8 @@ DEFAULTS: Dict[str, float] = {
     "lookback": 240,         # closed bars searched for pivots
     "min_touches": 3,        # pivots that must sit on a line (anchors included)
     "touch_atr": 0.5,        # a pivot "touches" the line within this many ATR% (log distance)
-    "wick_atr": 0.1,         # max wick excursion beyond a line before its last `break_recent` bars: noise only, so a line is the OUTERMOST one (no wick pierces it; 1.0 let a support line sit a whole ATR above real lows)
+    "wick_atr": 1.0,         # hard cap: max wick excursion beyond a line before its last `break_recent` bars
+    "outer_atr": 0.15,       # a line whose wicks poke out by <= this many ATR% counts as UNPIERCED (outermost); unpierced lines always rank above pierced ones
     "break_atr": 0.5,        # a close this many ATR% beyond a line = a break
     "break_recent": 5,       # bars at the end where a break is reported instead of rejecting the line
     "min_span": 10,          # min bars between the two anchor pivots of a line
@@ -91,6 +94,11 @@ TF_PARAMS: Dict[str, Dict[str, float]] = {
     "1w": {"pivot_n": 3, "lookback": 156, "min_span": 6, "max_stale": 26, "min_pattern_bars": 12, "min_touches": 2,
            "max_pivots": 10, "flag_max_bars": 12, "pole_bars": 6, "project_bars": 12},
 }
+
+# S/R levels drawn on the TA tab (informational): bars each side of a pivot per timeframe, and how far from the last
+# close a level may be (percent). Starting values, not fitted.
+TA_SR_PIVOT: Dict[str, int] = {"4h": 12, "1d": 8, "1w": 4}
+TA_SR_MAX_DIST_PCT = 60.0
 
 # Nadaraya-Watson Envelope (LuxAlgo-style): Gaussian kernel regression of the closes, bands = fit +/- mult x MAE.
 NWE = {"h": 8.0, "mult": 3.0, "window": 500, "mae_min": 100}   # defaults; the live values come from config (NWE_*)
@@ -152,6 +160,7 @@ def _candidate_lines(side: str, piv: List[int], y_ext: np.ndarray, y_close: np.n
     sign = 1.0 if side == "resistance" else -1.0
     tol = p["touch_atr"] * a
     wick_tol = p["wick_atr"] * a
+    outer_tol = p["outer_atr"] * a
     brk = p["break_atr"] * a
     recent = int(p["break_recent"])
     piv = piv[-int(p["max_pivots"]):]
@@ -168,7 +177,8 @@ def _candidate_lines(side: str, piv: List[int], y_ext: np.ndarray, y_close: np.n
             # break is reported as a break (and the line is dropped only once the break is older).
             strict_end = max(last - recent, ib)
             k = strict_end - ia + 1
-            if (sign * (y_ext[ia:strict_end + 1] - line[:k])).max() > wick_tol:
+            excursion = float((sign * (y_ext[ia:strict_end + 1] - line[:k])).max())   # > 0: a wick went beyond the line
+            if excursion > wick_tol:
                 continue
             if (sign * (y_close[ia:strict_end + 1] - line[:k])).max() > brk:
                 continue
@@ -186,8 +196,12 @@ def _candidate_lines(side: str, piv: List[int], y_ext: np.ndarray, y_close: np.n
             out.append({
                 "side": side, "sign": sign, "ia": ia, "m": float(m), "y0": float(y_ext[ia]),
                 "touches": touches, "first": touches[0], "score": score, "strict_end": strict_end,
+                "pierced": excursion > outer_tol,
+                "pierce_atr": max(0.0, excursion) / a,
             })
-    out.sort(key=lambda c: c["score"], reverse=True)
+    # outermost first: every unpierced line ranks above every pierced one; among pierced lines the one whose
+    # wicks poke out least (in 0.25 ATR steps) comes first; then by score
+    out.sort(key=lambda c: (c["pierced"], int(c["pierce_atr"] / 0.25) if c["pierced"] else 0, -c["score"]))
     return out[:int(p["top_lines"])]
 
 
@@ -212,7 +226,8 @@ def _pick_pair(res: List[Dict], sup: List[Dict], a: float, last: int, p: Dict[st
             seq = sorted([(j, 0) for j in r["touches"] if j >= start] + [(j, 1) for j in s["touches"] if j >= start])
             if sum(1 for k in range(len(seq) - 1) if seq[k][1] != seq[k + 1][1]) < p["min_alternations"]:
                 continue
-            score = r["score"] + s["score"]
+            # outermost first: a pair with fewer pierced lines always wins, then the better score
+            score = r["score"] + s["score"] - 1000.0 * (int(r["pierced"]) + int(s["pierced"]))
             if score > best_score:
                 best, best_score = (r, s), score
     return best
@@ -817,9 +832,11 @@ async def get_ta_data(exchange, symbol: str, cfg, candles_limit: int = 300, tf: 
     closed = df.iloc[:-1].reset_index(drop=True)      # the last row is the still-forming bar
     ta = analyze_cached(f"{symbol}|{tf}", closed, **params)
 
+    # TA-tab S/R has its own pivot window and reach: the signal-path values (window 40, 12% band) leave 1d / 1w
+    # with no level at all when price sits away from the last pivots. Signals keep cfg.SR_PIVOT_WINDOW.
     sr = calc_support_resistance(
-        closed, pivot_window=cfg.SR_PIVOT_WINDOW, max_levels=cfg.SR_MAX_LEVELS,
-        ref_price=float(closed["close"].iloc[-1]),
+        closed, pivot_window=TA_SR_PIVOT[tf], max_levels=cfg.SR_MAX_LEVELS,
+        ref_price=float(closed["close"].iloc[-1]), max_dist_pct=TA_SR_MAX_DIST_PCT,
     )
     # EMA + candle patterns on CLOSED bars only (the forming bar never moves them)
     c_close = closed["close"].to_numpy(dtype=float)
