@@ -15,7 +15,9 @@ change when a new bar closes or a new pivot is confirmed):
     means the same thing at 3k and at 100k). A candidate is kept only if
       - at least `min_touches` pivots sit on it (within `touch_atr` x ATR%),
       - no close went beyond it (by more than `break_atr` x ATR%) and no wick
-        went beyond it (by more than `wick_atr` x ATR%) before the last
+        went beyond it (by more than `wick_atr` x ATR%, a small noise margin, so the
+        line is the outermost one: a support line lies under every low, a resistance
+        line over every high) before the last
         `break_recent` bars - the most recent bars are where a breakout may show,
       - its last touch is not stale and price is still near it.
  3. Pattern: the best compatible resistance + support pair (lines that do not
@@ -48,7 +50,7 @@ DEFAULTS: Dict[str, float] = {
     "lookback": 240,         # closed bars searched for pivots
     "min_touches": 3,        # pivots that must sit on a line (anchors included)
     "touch_atr": 0.5,        # a pivot "touches" the line within this many ATR% (log distance)
-    "wick_atr": 1.0,         # max wick excursion beyond a line before its last `break_recent` bars
+    "wick_atr": 0.1,         # max wick excursion beyond a line before its last `break_recent` bars: noise only, so a line is the OUTERMOST one (no wick pierces it; 1.0 let a support line sit a whole ATR above real lows)
     "break_atr": 0.5,        # a close this many ATR% beyond a line = a break
     "break_recent": 5,       # bars at the end where a break is reported instead of rejecting the line
     "min_span": 10,          # min bars between the two anchor pivots of a line
