@@ -210,6 +210,7 @@ def _save_closure_notified(notified: dict):
 # while on_ready still calls it the normal way when Discord is on.
 _engine_started = False
 _candles_task: Optional[asyncio.Task] = None  # reference kept so the task is not garbage-collected
+_startup_task: Optional[asyncio.Task] = None   # same for startup_sequence (the loop only holds weak refs to tasks)
 
 async def ensure_engine_started():
     global _engine_started, _exchange_ref
@@ -235,9 +236,9 @@ async def ensure_engine_started():
     _engine_started = True
     _exchange_ref = exchange
     # keeps its own copy of every closed candle (the exchange only serves the last 10 000 per timeframe)
-    global _candles_task
+    global _candles_task, _startup_task
     _candles_task = asyncio.create_task(candles.run_collector(_candles_alert))
-    asyncio.create_task(startup_sequence(exchange))
+    _startup_task = asyncio.create_task(startup_sequence(exchange))
 
 
 async def startup_sequence(exchange: ccxt.Exchange):
