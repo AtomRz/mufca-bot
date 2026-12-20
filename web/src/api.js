@@ -262,6 +262,8 @@ export const api = {
     request('/api/missedsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, swing }) }),
   runTrailSim: ({ ticker, tf, numBars = 9900, slip } = {}) =>
     request('/api/trailsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, slip: slip === '' || slip == null ? null : Number(slip) }) }),
+  runConfSim: ({ ticker, tf, numBars = 9900, delays } = {}) =>
+    request('/api/confsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, delays: delays || null }) }),
   runHtfSim: ({ ticker, tf, numBars = 6000, htf = '4h' } = {}) =>
     request('/api/htfsim', { method: 'POST', body: JSON.stringify({ ticker: ticker || null, tf: tf || null, num_bars: numBars, htf: htf || null }) }),
   runScalpSim: ({ ticker, tf, numBars = 9900, fee = null, slip = null, family = 'revert' } = {}) =>

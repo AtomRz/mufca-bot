@@ -162,6 +162,7 @@ async def help_cmd(ctx):
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
         "`!trailsim [pair] [tf] [bars] [slip=0.03]` — exits after TP1: ATR trailing stops vs the fixed TP2, plus an exit grid (farther TP2 x higher stop after TP1). Replays the taken trades, net PnL per pair/timeframe, older 60% vs newest 40%, share of the gain from the 5 best trades. Measurement only, nothing is changed",
+        "`!confsim [pair] [tf] [bars] [delay=1m,5m,15m]` — would waiting for the live bar before entering beat entering at the signal close? Replays the taken trades on the stored 1m/5m/15m candles under skip-if-drifted / enter-only-if-in-favour rules, pooled over pairs, with a bootstrap interval and an early/late split. Measurement only, nothing is changed",
         "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default), trend/pullback, liquidity sweeps (+FVG), NYSE-open range breakout; `maker` = best-case 0.03% fee, no slippage. Net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
         "`!testnet [on|off|pair <ETH|BTC> <USDT, 0 = off>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade of each pair (0 = not traded) and the on-exchange stop check (leverage = the signal's recommended one), a keys/balance check, totals",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
@@ -3347,6 +3348,109 @@ async def trailsim_cmd(ctx, *args):
         await _send_chunked(ctx, "\n".join(lines))
     except Exception as e:
         logger.error(f"trailsim command error: {e}", exc_info=True)
+        await ctx.send(f"❌ Error: {e}")
+
+
+_CONF_VERDICT = {"helps": "✅", "hurts": "❌", "mixed": "🟨", "too_few": "⬜"}
+
+
+def _confsim_lines(result: dict) -> list:
+    """Discord text of confsim.run_confsim(): per delay one line per entry rule (pooled over pairs)."""
+    lines = []
+    for delay, d in result["data"].items():
+        chk = d["check"]
+        warn = ""
+        if chk["replayed"] and chk["same_exit"] < chk["replayed"]:
+            warn = f" ⚠️ replay reproduces the stored exit on {chk['same_exit']}/{chk['replayed']} trades"
+        lines.append(f"\n**Wait {delay}** — {d['n_trades']} replayed trades ({d['n_events']} independent events), "
+                     f"baseline net {d['baseline']['total']:+.2f}%, avg {d['baseline']['avg']:+.3f}%{warn}")
+        drops = {k: v for k, v in d["dropped"].items() if v}
+        if drops:
+            lines.append("   not replayable: " + ", ".join(f"{k} {v}" for k, v in drops.items()))
+        if not d["n_trades"]:
+            continue
+        for v in d["variants"]:
+            lo, hi = v["ci90"]
+            lines.append(
+                f"• {v['name']}: {v['effect']:+.2f}% (skipped {v['skipped']}, filter {v['filter_gain']:+.2f}%, "
+                f"later entry {v['entry_shift']:+.2f}%) 90% [{lo:+.1f}, {hi:+.1f}]"
+                f"  [early {v['d_early']:+.2f}% | late {v['d_late']:+.2f}%] {_CONF_VERDICT[v['verdict']]}")
+        if d["consistent"]:
+            lines.append("   ✅ helps on every pair with 5+ trades: " + ", ".join(d["consistent"]))
+    return lines
+
+
+@core.bot.command(name="confsim", aliases=["confirmsim"])
+async def confsim_cmd(ctx, *args):
+    """
+    Would waiting for the live bar before entering beat entering at the signal bar's close? MEASUREMENT ONLY -
+    nothing is applied. The pair's taken trades (current filter set) are replayed on the stored 1m / 5m / 15m
+    candles: once entering at the signal close, once after a wait at the price of that moment, with the same
+    absolute SL / TP, under rules such as "skip if price already drifted against the entry by 0.25 of the stop
+    distance" or "enter only if price is in favour". Trades are pooled over pairs; the 90% interval resamples
+    independent events. ✅ needs a gain in BOTH halves and an interval above zero; below 30 events no verdict (⬜).
+    Only trades inside the stored candle window can be replayed (1m ~ a month, 5m ~ 6 weeks, 15m ~ 4 months),
+    so re-run it every few weeks as data accumulates.
+
+    Usage: !confsim [pair] [tf] [bars] [delay=1m,5m,15m]
+      !confsim                 - every pair and timeframe, all three waits
+      !confsim ETH/USDT 1h     - one pair and timeframe
+      !confsim delay=15m       - only the 15-minute wait
+    Shares the one-at-a-time simulation slot with !autopsy / !tp1sim / !htfsim / !trailsim / !filtersim / !indoptim.
+    """
+    import confsim
+    ticker = tf = ""
+    num_bars = 9900
+    delays = list(confsim.DEFAULT_DELAYS)
+    for a in args:
+        if a.lower().startswith("delay="):
+            try:
+                delays = confsim.parse_delays(a.split("=", 1)[1])
+            except ValueError as e:
+                await ctx.send(f"❌ {e}")
+                return
+        elif a.upper() in TICKERS:
+            ticker = a.upper()
+        elif a.lower() in TIMEFRAMES:
+            tf = a.lower()
+        elif a.isdigit():
+            num_bars = _clamp_bars(int(a))
+        else:
+            await ctx.send(f"❌ Don't know `{a}` — expected a tracked pair, timeframe, bar count or `delay=1m,5m,15m`.")
+            return
+
+    exchange = core._exchange_ref
+    if exchange is None:
+        await ctx.send("❌ Not connected to the exchange yet.")
+        return
+    scope_tickers = [ticker] if ticker else list(TICKERS)
+    scope_tfs = [tf] if tf else list(TIMEFRAMES)
+
+    try:
+        result = await _run_sim_job(
+            ctx, "confsim", {"ticker": ticker or None, "tf": tf or None, "num_bars": num_bars, "delays": delays},
+            lambda progress: confsim.run_confsim(exchange, scope_tickers, scope_tfs, num_bars, progress=progress,
+                                                 delays=delays),
+            intro=(f"⏳ Entry-confirmation check: {len(scope_tickers)} pair(s) × {len(scope_tfs)} tf(s), waits {', '.join(delays)} "
+                   f"(measurement only, nothing is changed)."),
+        )
+        if result is None:
+            return
+        head = [f"**⏱️ Entry confirmation on the live bar** — net of {result['fee_pct']}% fee per trade, "
+                f"{result['n_taken']} taken trades, {result['n_tests']} rules tried (about 1 in 10 looks good by chance)"]
+        for c in result["bar_coverage"]:
+            if c["got"] < c["requested"]:
+                head.append(f"⚠️ {c['ticker']} {c['tf']}: requested {c['requested']} bars, got {c['got']}")
+        for sk in result.get("skipped", []):
+            head.append(f"❌ {sk['ticker']} {sk['tf']}: skipped — {sk['reason']}")
+        lines = head + _confsim_lines(result)
+        if not result["data"]:
+            lines.append("No wait produced a result — see the reasons above.")
+        lines.append("\nNothing was applied. Positive numbers here come from a few dozen trades — wait for ⬜ to turn into ✅ "
+                     "before building anything.")
+        await _send_chunked(ctx, "\n".join(lines))
+    except Exception as e:
+        logger.error(f"confsim command error: {e}", exc_info=True)
         await ctx.send(f"❌ Error: {e}")
 
 

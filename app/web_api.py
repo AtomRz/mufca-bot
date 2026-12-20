@@ -1118,6 +1118,35 @@ async def run_trailsim_endpoint(body: TrailSimIn):
     )
 
 
+class ConfSimIn(BaseModel):
+    ticker: Optional[str] = None
+    tf: Optional[str] = None
+    num_bars: int = Field(9900, ge=300, le=20000)
+    delays: Optional[str] = None  # waits, comma separated ("1m,5m,15m"); default all three
+
+
+@app.post("/api/confsim")
+async def run_confsim_endpoint(body: ConfSimIn):
+    """Would waiting for the live bar before entering beat entering at the signal close (same computation as the
+    Discord !confsim, both call confsim.run_confsim()): the taken trades re-played on the stored 1m/5m/15m candles
+    under several entry rules. MEASUREMENT ONLY - nothing is applied or changed.
+
+    Background job, same contract as /api/autopsy: 202 + job now, poll
+    GET /api/sim-jobs/{id} for the result. 409 if another simulation is running."""
+    import confsim
+    try:
+        delays = confsim.parse_delays(body.delays)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    exchange, scope_tickers, scope_tfs = _sim_scope(body.ticker, body.tf)
+    return _start_sim_job(
+        "confsim",
+        {"ticker": body.ticker, "tf": body.tf, "num_bars": body.num_bars, "delays": delays},
+        lambda progress: confsim.run_confsim(
+            exchange, scope_tickers, scope_tfs, body.num_bars, progress=progress, delays=delays),
+    )
+
+
 class ScalpSimIn(BaseModel):
     ticker: Optional[str] = None
     tf: Optional[str] = None  # scalping timeframes, comma separated ("5m,15m"); default 5m and 15m
