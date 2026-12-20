@@ -1938,6 +1938,14 @@ SL_MAX_ATR_MULT        = 4.0    # Adaptive SL can't be farther than 4×ATR from 
 # altcoins — moved into config so it can be tuned without editing code.
 SL_MIN_DISTANCE_PCT    = 0.001   # Minimum SL distance from entry (0.1%)
 
+# 🆕 ENTRY GUARD (live only): do not open a position when the still-forming bar
+# has ALREADY traded through the new SL. The entry price is the close of the last
+# closed bar, but the scan that opens the trade can run a minute or more into the
+# next bar; if price crashed through the stop in that gap, the entry was never
+# reachable and the 1m intrabar replay (which starts at the forming bar's open)
+# would book the trade as an instant SL loss. Backtest/shadow are unaffected.
+ENTRY_FORMING_BAR_GUARD = True
+
 # 🆕 TP FEEDBACK LOOP — auto-adjustment based on the real hit rate
 TP_HIT_RATE_TARGET = 0.35      # Target TP hit rate (35%)
 TP_AUTO_ADJUST = True          # Enable percentile auto-adjustment

@@ -834,6 +834,20 @@ def close_trade(state: Dict, exit_price: float, result: str, ticker: str, tf: st
 # 🆕 UNIFIED POSITION OPENING (replaces 4 duplicated blocks)
 # =====================================================================
 
+def forming_bar_breaches_sl(side: str, sl: float, bar_low: float, bar_high: float) -> bool:
+    """True when the still-forming bar has already traded through the stop.
+
+    Pure helper behind ENTRY_FORMING_BAR_GUARD. The signal's entry is the close of
+    the last CLOSED bar, but the scan that opens the trade may run well into the next
+    bar. If that forming bar's low (long) / high (short) is already at or beyond the
+    SL, the position could never have been held: the stop was crossed before the bot
+    even published the signal.
+    """
+    if side == "long":
+        return bar_low <= sl
+    return bar_high >= sl
+
+
 async def open_position(
     state: Dict[str, Any],
     track: str,
@@ -856,10 +870,15 @@ async def open_position(
     MIN_RR: float,
     spread_info: Optional[Dict] = None,
     market_structure: Optional[Any] = None,
+    forming_bar: Optional[Tuple[float, float]] = None,
 ) -> Optional[Tuple]:
     """
     Unified position opening logic for any track (a/u) and side (long/short).
     Returns signal tuple if position opened, None if filtered out.
+
+    forming_bar — (low, high) of the still-forming bar, passed ONLY by the live path
+    (check_signals, not dry_run). When it already trades through the SL the signal is
+    skipped (ENTRY_FORMING_BAR_GUARD). None (backtest, shadow) disables the check.
     """
     trade_key = f"{track}_active_trade"
     if state.get(trade_key):
@@ -970,6 +989,20 @@ async def open_position(
 
     if extreme_violation:
         logger.info(f"[FILTER] {ticker} {timeframe} {track_label}-{side.upper()} skipped — bar extreme violates SL")
+        if not dry_run:
+            state[in_long_key] = False
+            state[in_short_key] = False
+        return None
+
+    # 🆕 Entry guard (live only): the forming bar has already traded through the SL, so
+    # the entry at the previous close was never reachable. Skip instead of opening a
+    # position that the intrabar replay would immediately book as an SL loss.
+    if (_cfg.ENTRY_FORMING_BAR_GUARD and forming_bar is not None
+            and forming_bar_breaches_sl(side, sl, forming_bar[0], forming_bar[1])):
+        logger.info(
+            f"[FILTER] {ticker} {timeframe} {track_label}-{side.upper()} skipped — forming bar already through SL "
+            f"(entry={close_v}, sl={sl}, bar low={forming_bar[0]}, high={forming_bar[1]})"
+        )
         if not dry_run:
             state[in_long_key] = False
             state[in_short_key] = False
@@ -1597,11 +1630,16 @@ async def check_signals(
             blocked until the container restarted."""
             in_long_key = f"{track}_in_long"
             in_short_key = f"{track}_in_short"
+            # Live only: the forming bar (the row after the signal bar). Only used when it
+            # is really newer than the signal bar — never a stale or missing row.
             try:
+                forming_bar = None
+                if not dry_run and len(df) > idx + 1 and int(df["timestamp"].iloc[idx + 1]) > int(df["timestamp"].iloc[idx]):
+                    forming_bar = (float(df["low"].iloc[idx + 1]), float(df["high"].iloc[idx + 1]))
                 return await open_position(state, track, side, close_v, fs, fu, fl, atr14, df, idx,
                                             ticker, timeframe, regime, vol_info, oc_lev_delta, onchain_bias, dry_run,
                                             calc_confidence, MIN_RR, spread_info=spread_info,
-                                            market_structure=market_structure)
+                                            market_structure=market_structure, forming_bar=forming_bar)
             except Exception as e:
                 logger.error(f"[OPEN_POSITION] {ticker} {timeframe} {track.upper()}-{side.upper()} failed: {e}", exc_info=True)
                 if not dry_run:
