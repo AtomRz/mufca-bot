@@ -1,5 +1,5 @@
 """
-MUFCA v4.0 — Push Notifications (Firebase Cloud Messaging)
+MUFCA — Push Notifications (Firebase Cloud Messaging)
 
 Sends push notifications to registered Android devices — the counterpart to
 Discord messages about signals/TP1, but arrives even when the app is closed
