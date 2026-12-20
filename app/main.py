@@ -1,5 +1,5 @@
 """
-MUFCA v4.0 — Multi-Timeframe Adaptive Trading Bot
+MUFCA — Multi-Timeframe Adaptive Trading Bot
 Run: python main.py
 
 🆕 The Discord bot and the web API (web_api.py) now run in ONE process and

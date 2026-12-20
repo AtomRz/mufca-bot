@@ -33,6 +33,7 @@ import ccxt
 import numpy as np
 import discord
 
+import app_version
 import config as _cfg
 from config import (
     TICKERS,
@@ -139,7 +140,7 @@ async def _resume_scanner_when_stopped():
 async def help_cmd(ctx):
     """List of all MUFCA Bot commands."""
     lines = [
-        "**📖 MUFCA v4.0 — Commands**\n",
+        f"**📖 MUFCA v{app_version.CURRENT_VERSION} — Commands**\n",
 
         "**📊 Monitoring**",
         "`!status`       — scanner status: pairs, A/U tracks, volume",
@@ -238,7 +239,7 @@ async def help_cmd(ctx):
 async def status_cmd(ctx):
     ha_status = "✅ ON" if _cfg.UT_HEIKIN_ASHI else "❌ OFF"
     lines = [
-        f"**MUFCA v4.0 — Scanner Status**\n",
+        f"**MUFCA v{app_version.CURRENT_VERSION} — Scanner Status**\n",
         f"🧬 HTF Bias: **{_cfg.htf_summary()}**\n",
         f"🕯️ UT Bot Heikin Ashi: **{ha_status}**\n",
         f"📚 Adaptive TP: last **{_cfg.SIGNAL_HISTORY_LIMIT}** signals | **{(_cfg.SAFE_TP_PERCENTILE if _cfg.USE_SAFE_TP else _cfg.TP_PERCENTILE)*100:.0f}th** percentile ({'SAFE 🛡️' if _cfg.USE_SAFE_TP else 'AGGRESSIVE ⚡'})\n",

@@ -1,5 +1,5 @@
 """
-MUFCA v4.0 — Chart Data (JSON)
+MUFCA — Chart Data (JSON)
 The same thing chart.py computes for the PNG (Discord's !chart), but without
 matplotlib — returns JSON for the web dashboard. Uses the SAME indicator
 functions as chart.py/indicators.py, so the numbers on the site match the

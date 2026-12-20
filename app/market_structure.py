@@ -1,5 +1,5 @@
 """
-MUFCA v4.1 - Market Structure Engine
+MUFCA — Market Structure Engine
 
 Single source of truth for:
 - Pivot support/resistance

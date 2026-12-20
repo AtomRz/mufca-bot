@@ -1,5 +1,5 @@
 """
-MUFCA v4.0 — Relative Strength Module
+MUFCA — Relative Strength Module
 
 Answers a different question than HTF bias does: not "is this asset's own
 trend bullish", but "is this asset currently stronger or weaker than a

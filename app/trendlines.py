@@ -1,5 +1,5 @@
 """
-MUFCA v4.3 - Daily trend lines + forming pattern (web "TA" tab).
+MUFCA — Daily trend lines + forming pattern (web "TA" tab).
 
 VISUAL / INFORMATIONAL ONLY. Nothing in the signal path (signals.py, filters,
 confidence) reads this module, and it has not been measured against trade

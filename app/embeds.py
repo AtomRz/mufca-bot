@@ -14,6 +14,7 @@ import logging
 
 import discord
 
+import app_version
 import config as _cfg
 from volume_indicators import volume_flow_signal_v3, volume_score_for_side
 from utils import format_price
@@ -55,7 +56,7 @@ def build_embed(ticker, tf, signal_type, price, regime, leverage, confidence,
     )
 
     embed = discord.Embed(
-        title=f"🚨 MUFCA v4.0 {coin_emoji} {'📈 LONG' if is_long else '📉 SHORT'}",
+        title=f"🚨 MUFCA v{app_version.CURRENT_VERSION} {coin_emoji} {'📈 LONG' if is_long else '📉 SHORT'}",
         color=discord.Color.green() if is_long else discord.Color.red(),
     )
     embed.add_field(name="📈 Pair", value=f"**{ticker}**", inline=True)
@@ -97,5 +98,5 @@ def build_embed(ticker, tf, signal_type, price, regime, leverage, confidence,
                         inline=False)
     if tp_desc:
         embed.add_field(name="🧠 TP Logic", value=tp_desc, inline=False)
-    embed.set_footer(text=f"MUFCA [AtomDC] v4.0 • Gate.io {mode_label} • HTF:{_cfg.htf_for(tf).upper()} • UT:{ha_label}")
+    embed.set_footer(text=f"MUFCA [AtomDC] v{app_version.CURRENT_VERSION} • Gate.io {mode_label} • HTF:{_cfg.htf_for(tf).upper()} • UT:{ha_label}")
     return embed

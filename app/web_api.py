@@ -1,5 +1,5 @@
 """
-MUFCA v4.0 — Web API
+MUFCA — Web API
 FastAPI backend for the web dashboard. Runs in the SAME process and asyncio
 loop as the Discord bot (see main.py) — reuses bot.state, bot._exchange_ref,
 and config.py as-is, no separate indicator recomputation by a second scanner.
