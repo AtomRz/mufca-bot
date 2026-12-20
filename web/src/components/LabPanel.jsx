@@ -9,6 +9,7 @@ import WalkForwardPanel from './WalkForwardPanel'
 import HtfSimPanel from './HtfSimPanel'
 import ScalpSimPanel from './ScalpSimPanel'
 import TrailSimPanel from './TrailSimPanel'
+import ConfSimPanel from './ConfSimPanel'
 
 // Lab: everything that RUNS a simulation over the history (optimizers, testers, autopsies).
 // They used to sit in Settings between the plain switches; the switches stay there.
@@ -31,6 +32,7 @@ export default function LabPanel({ config, onChanged }) {
       <HtfSimPanel config={config} />
       <ScalpSimPanel config={config} />
       <TrailSimPanel config={config} />
+      <ConfSimPanel config={config} />
     </div>
   )
 }
