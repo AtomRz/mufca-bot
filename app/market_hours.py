@@ -95,6 +95,23 @@ def _holiday_name(d: date) -> Optional[str]:
     return None
 
 
+def nyse_holiday_today(now=None) -> Optional[str]:
+    """Name of the NYSE holiday on today's New York date, else None (weekends are not holidays; never raises)."""
+    try:
+        if now is None:
+            ts = pd.Timestamp.now(tz="UTC")
+        elif isinstance(now, (int, float)):          # epoch seconds
+            ts = pd.Timestamp(now, unit="s", tz="UTC")
+        else:
+            ts = pd.Timestamp(now)
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        return _holiday_name(ts.tz_convert(NYSE_TZ).date())
+    except Exception:
+        logger.debug("Holiday check failed", exc_info=True)
+        return None
+
+
 def get_nyse_status(now=None) -> Dict:
     """Current NYSE state plus when it changes next.
 
