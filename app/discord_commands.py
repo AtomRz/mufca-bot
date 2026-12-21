@@ -164,7 +164,7 @@ async def help_cmd(ctx):
         "`!trailsim [pair] [tf] [bars] [slip=0.03]` — exits after TP1: ATR trailing stops vs the fixed TP2, plus an exit grid (farther TP2 x higher stop after TP1). Replays the taken trades, net PnL per pair/timeframe, older 60% vs newest 40%, share of the gain from the 5 best trades. Measurement only, nothing is changed",
         "`!confsim [pair] [tf] [bars] [delay=1m,5m,15m]` — would waiting for the live bar before entering beat entering at the signal close? Replays the taken trades on the stored 1m/5m/15m candles under skip-if-drifted / enter-only-if-in-favour rules, pooled over pairs, with a bootstrap interval and an early/late split. Measurement only, nothing is changed",
         "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default), trend/pullback, liquidity sweeps (+FVG), NYSE-open range breakout; `maker` = best-case 0.03% fee, no slippage. Net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
-        "`!testnet [on|off|pair <ETH|BTC> <USDT, 0 = off>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade of each pair (0 = not traded) and the on-exchange stop check (leverage = the signal's recommended one), a keys/balance check, totals",
+        "`!testnet [on|off|pair <ETH|BTC> <USDT, 0 = off>|days <mon,tue,...|all>|holidays <on|off>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade of each pair (0 = not traded) and the on-exchange stop check (leverage = the signal's recommended one), a keys/balance check, totals",
         "`!walkfwd [pair] [tf] [bars] [folds=N]` — rolling walk-forward check of the filter tuner (several train→test folds, stability of the pick) + audit of pinned sets on the bars since they were pinned; dry-run",
         "`!pinfilter <pair> <tf> chop=off slope=off` — set filters by hand for one pair/timeframe (`default` removes the pin)",
         "`!filterstats [pair] [tf]` / `!filterstats reset` — live funnel: how many raw signals each filter rejected (counters only)",
@@ -3454,6 +3454,12 @@ async def confsim_cmd(ctx, *args):
         await ctx.send(f"❌ Error: {e}")
 
 
+def _testnet_schedule_text() -> str:
+    on = [w for w, f in zip(_cfg.TESTNET_WEEKDAYS, _cfg.TESTNET_DAYS) if f]
+    days = "every day" if len(on) == 7 else (", ".join(on) if on else "no day (nothing new opens)")
+    return f"Schedule (UTC days): {days} · NYSE holidays {'skipped' if _cfg.TESTNET_SKIP_HOLIDAYS else 'traded'}"
+
+
 @core.bot.command(name="testnet")
 async def testnet_cmd(ctx, *args):
     """
@@ -3463,6 +3469,8 @@ async def testnet_cmd(ctx, *args):
     Usage: !testnet                 - status, margins per pair, totals, stop-on-exchange check of open trades
            !testnet on | off        - the switch (off stops NEW testnet trades; open ones are still managed)
            !testnet pair ETH 500    - margin per trade for a pair in USDT (1..100000); 0 = this pair is not traded
+           !testnet days mon,tue,wed - weekdays (UTC) on which NEW trades may open; `all` = every day
+           !testnet holidays on|off - skip NEW trades on NYSE holidays
            !testnet test            - checks the keys and shows the testnet balance, places no order
     """
     import testnet_trader
@@ -3494,6 +3502,27 @@ async def testnet_cmd(ctx, *args):
             await broadcast_event({"type": "config_changed", "key": "testnet_pair", "value": {"ticker": ticker, "margin_usdt": v}})
             await ctx.send(f"🧪 {ticker}: " + (f"margin **{v:g} USDT** per trade." if v else "**not traded** (margin 0)."))
             return
+        if sub in ("days", "holidays"):
+            if sub == "days":
+                names = [w.lower() for w in _cfg.TESTNET_WEEKDAYS]
+                raw = [x for x in re.split(r"[,\s]+", " ".join(args[1:]).lower()) if x]
+                if raw == ["all"]:
+                    flags = [True] * 7
+                elif raw and all(x[:3] in names for x in raw):
+                    flags = [n in {x[:3] for x in raw} for n in names]
+                else:
+                    await ctx.send("❌ Usage: `!testnet days mon,tue,wed,thu,fri` or `!testnet days all` (UTC weekdays).")
+                    return
+                _cfg.TESTNET_DAYS[:] = flags
+            else:
+                if len(args) < 2 or args[1].lower() not in ("on", "off"):
+                    await ctx.send("❌ Usage: `!testnet holidays on|off`")
+                    return
+                _cfg.TESTNET_SKIP_HOLIDAYS = args[1].lower() == "on"
+            _cfg.save_testnet_trading(_cfg.TESTNET_TRADING_ENABLED)
+            await broadcast_event({"type": "config_changed", "key": "testnet_schedule", "value": testnet_trader.status()["schedule"]})
+            await ctx.send("🧪 " + _testnet_schedule_text())
+            return
         if sub == "test":
             r = await testnet_trader.test_connection()
             if r.get("ok"):
@@ -3509,6 +3538,7 @@ async def testnet_cmd(ctx, *args):
                            for p in st["pairs"])
         lines = [f"🧪 **Testnet trading: {'ON' if st['enabled'] else 'OFF'}** | keys {'set' if st['has_keys'] else 'NOT set'}",
                  f"Margin per trade: {pairs}",
+                 _testnet_schedule_text(),
                  f"Closed {sm['closed']} · open {sm['open']} · win rate {wr} · PnL {sm['pnl_usdt']:+.2f} USDT · fees {sm['fees_usdt']:.2f} USDT"]
         for o in await testnet_trader.live_check():
             stop = {True: "✅ on the exchange", False: "❌ NOT on the exchange", None: "❓ could not check"}[o["stop_on_exchange"]]

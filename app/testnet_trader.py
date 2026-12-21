@@ -267,6 +267,22 @@ def _label_exit(rec: Dict) -> str:
     return name
 
 
+# ── schedule ──────────────────────────────────────────────────────────
+def schedule_block(now: Optional[float] = None) -> Optional[str]:
+    """Why a NEW trade may not open right now (day of the week not ticked / NYSE holiday), else None.
+    The day is the UTC weekday. Open trades are not affected."""
+    ts = time.time() if now is None else now
+    wd = time.gmtime(ts).tm_wday          # 0 = Monday
+    if not _cfg.TESTNET_DAYS[wd]:
+        return f"not traded on {_cfg.TESTNET_WEEKDAYS[wd]} (testnet schedule)"
+    if _cfg.TESTNET_SKIP_HOLIDAYS:
+        import market_hours
+        name = market_hours.nyse_holiday_today(ts)
+        if name:
+            return f"not traded on a holiday: {name} (testnet schedule)"
+    return None
+
+
 # ── open ──────────────────────────────────────────────────────────────
 def _skipped(rec: Dict, reason: str) -> Dict:
     rec["status"] = STATUS_SKIPPED
@@ -462,6 +478,10 @@ def _sync_blocking(ticker: str, tf: str, snaps: Dict[str, Dict], enabled: bool, 
                        "lev_plan": trade.get("lev"), "margin_usdt": margin, "created_ms": int(time.time() * 1000),
                        "status": STATUS_ERROR}
                 recs[k] = rec
+                blocked = schedule_block()
+                if blocked:
+                    events.append(_skipped(rec, blocked))
+                    continue
                 if any(r["ticker"] == ticker for r in _open_records()):
                     events.append(_skipped(rec, "another testnet position on this ticker is still open"))
                     continue
@@ -536,6 +556,8 @@ def status() -> Dict:
     return {
         "enabled": bool(_cfg.TESTNET_TRADING_ENABLED),
         "pairs": pair_settings(),
+        "schedule": {"days": list(_cfg.TESTNET_DAYS), "skip_holidays": bool(_cfg.TESTNET_SKIP_HOLIDAYS),
+                     "blocked_now": schedule_block()},
         "has_keys": has_keys(),
         "summary": summary(),
     }
