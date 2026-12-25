@@ -1195,7 +1195,8 @@ TESTNET_MARGIN_MIN = 1.0
 TESTNET_MARGIN_MAX = 100000.0
 
 def load_testnet_trading() -> dict:
-    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "pairs": {}, "margin_usdt": None})
+    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "pairs": {}, "margin_usdt": None,
+                                                    "days": [True] * 7, "skip_holidays": False})
 
 TESTNET_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
