@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
+import ScheduleFields from './ScheduleFields'
 import { useI18n } from '../i18n'
 
 const faint = { color: 'var(--text-faint)' }
@@ -40,34 +41,16 @@ function PairRow({ p, onSaved }) {
   )
 }
 
-const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
 function ScheduleBlock({ schedule, onSaved }) {
   const { t } = useI18n()
-  const [err, setErr] = useState('')
-  const save = async (changes) => {
-    try { await api.setTestnetSchedule(changes); setErr(''); onSaved() } catch (e) { setErr(String(e.message || e)) }
-  }
-  const toggleDay = (i) => save({ days: schedule.days.map((v, k) => (k === i ? !v : v)) })
   return (
-    <div style={{ marginBottom: 12, fontSize: 12 }}>
-      <p style={{ ...faint, marginBottom: 4 }}>
-        {t('Days on which NEW testnet trades may open (UTC day of the signal). A signal on an unticked day is recorded as skipped; open trades are still managed.')}
-      </p>
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
-        {DAY_NAMES.map((d, i) => (
-          <label key={d} style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-            <input type="checkbox" checked={schedule.days[i]} onChange={() => toggleDay(i)} /> {t(d)}
-          </label>
-        ))}
-      </div>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-        <input type="checkbox" checked={schedule.skip_holidays} onChange={() => save({ skip_holidays: !schedule.skip_holidays })} />
-        {t('Do not trade on NYSE holidays')}
-      </label>
-      {schedule.blocked_now && <p style={{ color: 'var(--accent)', marginTop: 4 }}>⏸ {t('New trades are paused right now')}: {schedule.blocked_now}</p>}
-      {err && <p style={{ color: 'var(--short)', marginTop: 4 }}>{err}</p>}
-    </div>
+    <ScheduleFields
+      schedule={schedule}
+      save={async (changes) => { await api.setTestnetSchedule(changes); onSaved() }}
+      hint={t('Days on which NEW testnet trades may open (UTC day of the signal). A signal on an unticked day is recorded as skipped; open trades are still managed.')}
+      holidayLabel={t('Do not trade on NYSE holidays')}
+      pausedLabel={t('New trades are paused right now')}
+    />
   )
 }
 

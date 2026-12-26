@@ -112,6 +112,28 @@ def nyse_holiday_today(now=None) -> Optional[str]:
         return None
 
 
+WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def schedule_block_reason(days, skip_holidays: bool, now=None) -> Optional[str]:
+    """Why trading is switched off right now by a weekday/holiday schedule, else None.
+
+    days - seven flags Monday..Sunday (UTC weekday); skip_holidays - also off on NYSE holidays (New York
+    date). now - epoch seconds, a timestamp or None (= now). Shared by the testnet mirror and the signal scan."""
+    import time as _time
+    ts = _time.time() if now is None else now
+    if not isinstance(ts, (int, float)):
+        ts = pd.Timestamp(ts).timestamp()
+    wd = _time.gmtime(ts).tm_wday          # 0 = Monday
+    if not days[wd]:
+        return f"switched off on {WEEKDAY_NAMES[wd]}"
+    if skip_holidays:
+        name = nyse_holiday_today(ts)
+        if name:
+            return f"switched off on a holiday: {name}"
+    return None
+
+
 def get_nyse_status(now=None) -> Dict:
     """Current NYSE state plus when it changes next.
 
