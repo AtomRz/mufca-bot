@@ -2023,6 +2023,7 @@ async def get_config():
         "ut_heikin_ashi": _cfg.UT_HEIKIN_ASHI,
         "tp1_sl_mode": _cfg.TP1_SL_MODE,
         "intrabar_check_enabled": _cfg.INTRABAR_CHECK_ENABLED,
+        "scan_schedule": _scan_schedule_view(),
         "testnet_trading_enabled": _cfg.TESTNET_TRADING_ENABLED,
         "testnet_has_keys": testnet_trader.has_keys(),
         "ai_filter": _cfg.ai_filter_settings(),
@@ -2433,6 +2434,29 @@ async def set_testnet_pair(body: TestnetPairIn):
 class TestnetScheduleIn(BaseModel):
     days: Optional[List[bool]] = None        # seven flags, Monday..Sunday (UTC day)
     skip_holidays: Optional[bool] = None
+
+
+def _scan_schedule_view() -> dict:
+    import market_hours
+    return {"days": list(_cfg.SCAN_DAYS), "skip_holidays": bool(_cfg.SCAN_SKIP_HOLIDAYS),
+            "blocked_now": market_hours.schedule_block_reason(_cfg.SCAN_DAYS, _cfg.SCAN_SKIP_HOLIDAYS)}
+
+
+@app.post("/api/config/scan-schedule")
+async def set_scan_schedule(body: TestnetScheduleIn):
+    """Weekdays (UTC, Mon..Sun) on which the bot looks for NEW signals, and whether NYSE holidays are skipped.
+    Off = no new signal opens and no shadow record is captured; open trades are still managed."""
+    if body.days is not None:
+        if len(body.days) != 7:
+            raise HTTPException(422, "days must hold seven flags, Monday..Sunday")
+        _cfg.SCAN_DAYS[:] = [bool(x) for x in body.days]
+    if body.skip_holidays is not None:
+        _cfg.SCAN_SKIP_HOLIDAYS = bool(body.skip_holidays)
+    _cfg.save_scan_schedule()
+    logger.info(f"[SCHEDULE] scan: days={_cfg.SCAN_DAYS} skip_holidays={_cfg.SCAN_SKIP_HOLIDAYS}")
+    view = _scan_schedule_view()
+    await broadcast_event({"type": "config_changed", "key": "scan_schedule", "value": view})
+    return view
 
 
 @app.post("/api/config/testnet-schedule")

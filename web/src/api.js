@@ -115,6 +115,8 @@ export const api = {
   testTestnet: () => request('/api/testnet/test', { method: 'POST' }),
   setTestnetPair: (changes) =>
     request('/api/config/testnet-pair', { method: 'POST', body: JSON.stringify(changes) }),
+  setScanSchedule: (changes) =>
+    request('/api/config/scan-schedule', { method: 'POST', body: JSON.stringify(changes) }),
   setTestnetSchedule: (changes) =>
     request('/api/config/testnet-schedule', { method: 'POST', body: JSON.stringify(changes) }),
   setTestnetTrading: (changes) =>

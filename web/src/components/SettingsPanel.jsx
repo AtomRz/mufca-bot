@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
+import ScheduleFields from './ScheduleFields'
 
 const HTF_OPTIONS = ['1h', '2h', '4h', '6h', '12h', '1d', '3d', '1w']
 
@@ -397,6 +398,15 @@ export default function SettingsPanel({ config, onChanged }) {
                 onChange={(v) => run('intrabar_check', () => api.setIntrabarCheck(v))}
               />
             </div>
+            {config.scan_schedule && (
+              <ScheduleFields
+                schedule={config.scan_schedule}
+                save={async (changes) => { await run('scan_schedule', () => api.setScanSchedule(changes)) }}
+                hint={t('Signal scan schedule: days (UTC) on which the bot looks for NEW signals. On an unticked day, or on a holiday if skipped, no new signal opens and no shadow record is captured; open trades are still managed.')}
+                holidayLabel={t('Do not look for signals on NYSE holidays')}
+                pausedLabel={t('Signal search is paused right now')}
+              />
+            )}
             {ENTRY_SWITCHES.map(({ key, label }) => (
               <div className="field" key={key}>
                 <label title={t('Stops NEW entries for this track and side. Open trades are not affected. Off in TREND = still opens in NORMAL/CHAOS. Based on !compsim win-rates; the backtest itself ignores this switch.')}>

@@ -1618,6 +1618,13 @@ async def check_signals(
                                         if _cfg.COMPONENTS_IN_SCORE or k not in ("relative_strength", "volume_profile"))))
             return score, components
 
+        # Signal-scan schedule (Settings → Scan schedule): on an unticked weekday / a NYSE holiday NO new
+        # signal opens and no shadow record is captured. Live scan only; open trades are managed as usual.
+        _scan_off = None
+        if not dry_run:
+            import market_hours
+            _scan_off = market_hours.schedule_block_reason(_cfg.SCAN_DAYS, _cfg.SCAN_SKIP_HOLIDAYS)
+
         async def _safe_open_position(track: str, side: str):
             """Wraps open_position with exception safety (Kimi review #2).
             state["{track}_in_long/short"] is already set True above, before
@@ -1630,6 +1637,11 @@ async def check_signals(
             blocked until the container restarted."""
             in_long_key = f"{track}_in_long"
             in_short_key = f"{track}_in_short"
+            if _scan_off:
+                logger.info(f"[SCHEDULE] {ticker} {timeframe} {track.upper()}-{side.upper()} signal ignored — {_scan_off} (scan schedule)")
+                state[in_long_key] = False
+                state[in_short_key] = False
+                return None
             # Live only: the forming bar (the row after the signal bar). Only used when it
             # is really newer than the signal bar — never a stale or missing row.
             try:
@@ -1698,7 +1710,7 @@ async def check_signals(
         # confidence_components read exactly as a live signal's would.
         # Live scan only, and wrapped: shadow tracking must never be able to
         # break the real pipeline.
-        if _entry_blocked and not dry_run:
+        if _entry_blocked and not dry_run and not _scan_off:
             def _set_sig(trk: str, sd: str, val: bool):
                 nonlocal sig_a_long, sig_a_short, sig_u_long, sig_u_short
                 if (trk, sd) == ("a", "long"):

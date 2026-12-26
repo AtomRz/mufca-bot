@@ -271,16 +271,9 @@ def _label_exit(rec: Dict) -> str:
 def schedule_block(now: Optional[float] = None) -> Optional[str]:
     """Why a NEW trade may not open right now (day of the week not ticked / NYSE holiday), else None.
     The day is the UTC weekday. Open trades are not affected."""
-    ts = time.time() if now is None else now
-    wd = time.gmtime(ts).tm_wday          # 0 = Monday
-    if not _cfg.TESTNET_DAYS[wd]:
-        return f"not traded on {_cfg.TESTNET_WEEKDAYS[wd]} (testnet schedule)"
-    if _cfg.TESTNET_SKIP_HOLIDAYS:
-        import market_hours
-        name = market_hours.nyse_holiday_today(ts)
-        if name:
-            return f"not traded on a holiday: {name} (testnet schedule)"
-    return None
+    import market_hours
+    reason = market_hours.schedule_block_reason(_cfg.TESTNET_DAYS, _cfg.TESTNET_SKIP_HOLIDAYS, now)
+    return f"{reason} (testnet schedule)" if reason else None
 
 
 # ── open ──────────────────────────────────────────────────────────────

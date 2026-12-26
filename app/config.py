@@ -1200,11 +1200,28 @@ def load_testnet_trading() -> dict:
 
 TESTNET_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
+
 def _clean_testnet_days(raw) -> list:
     """Seven booleans Monday..Sunday; anything malformed means 'every day' (the old behaviour)."""
     if isinstance(raw, (list, tuple)) and len(raw) == 7:
         return [bool(x) for x in raw]
     return [True] * 7
+
+# ── SIGNAL SCAN SCHEDULE ─────────────────────────────────────────────
+# Same idea as the testnet schedule, but for the bot itself: on an unticked UTC weekday (or, with
+# skip_holidays, on a NYSE holiday) NO new signal is opened and no shadow record is captured. Open trades keep
+# being managed (SL / TP / intrabar checks). Default = every day, holidays traded (the old behaviour).
+SCAN_SCHEDULE_FILE = os.path.join(DATA_DIR, "scan_schedule.json")
+
+def load_scan_schedule() -> dict:
+    return _load_typed(SCAN_SCHEDULE_FILE, {"days": [True] * 7, "skip_holidays": False})
+
+_scan_cfg = load_scan_schedule()
+SCAN_DAYS = _clean_testnet_days(_scan_cfg.get("days"))
+SCAN_SKIP_HOLIDAYS = bool(_scan_cfg.get("skip_holidays", False))
+
+def save_scan_schedule():
+    safe_json_save(SCAN_SCHEDULE_FILE, {"days": list(SCAN_DAYS), "skip_holidays": bool(SCAN_SKIP_HOLIDAYS)})
 
 def save_testnet_trading(enabled: bool, pairs: Optional[dict] = None):
     safe_json_save(TESTNET_TRADING_FILE, {

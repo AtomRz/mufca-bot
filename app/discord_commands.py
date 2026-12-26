@@ -162,6 +162,7 @@ async def help_cmd(ctx):
         "`!missedsim [pair] [tf] [bars] [swing=N]` — do the reversals no signal caught share a structure (trend length, volatility, volume, range sweep, value area, divergence, CHoCH, FVG, session)? Checked against ordinary bars and a plain bracket trade, early vs late window. Measurement only, nothing is changed",
         "`!htfsim [pair] [tf] [bars] [htf=4h,6h]` — which higher timeframe should the HTF filter use? Compares the current HTF with candidates (default 4h) and with the filter off, net PnL per pair/timeframe, older 60% vs newest 40%. Measurement only, nothing is changed",
         "`!trailsim [pair] [tf] [bars] [slip=0.03]` — exits after TP1: ATR trailing stops vs the fixed TP2, plus an exit grid (farther TP2 x higher stop after TP1). Replays the taken trades, net PnL per pair/timeframe, older 60% vs newest 40%, share of the gain from the 5 best trades. Measurement only, nothing is changed",
+        "`!schedule [days <mon,tue,...|all>|holidays <on|off>]` — weekdays (UTC) and NYSE holidays on which the bot looks for NEW signals; off = no new signal opens, open trades are still managed",
         "`!confsim [pair] [tf] [bars] [delay=1m,5m,15m]` — would waiting for the live bar before entering beat entering at the signal close? Replays the taken trades on the stored 1m/5m/15m candles under skip-if-drifted / enter-only-if-in-favour rules, pooled over pairs, with a bootstrap interval and an early/late split. Measurement only, nothing is changed",
         "`!scalpsim [pair] [tf] [bars] [fee=0.10] [slip=0.01] [family=revert|trend|sweep|session|all] [maker]` — does a 5m/15m scalping entry logic earn money after fees and slippage? Mean-reversion fades (default), trend/pullback, liquidity sweeps (+FVG), NYSE-open range breakout; `maker` = best-case 0.03% fee, no slippage. Net PnL older 60% vs newest 40%. Measurement only, nothing is applied",
         "`!testnet [on|off|pair <ETH|BTC> <USDT, 0 = off>|days <mon,tue,...|all>|holidays <on|off>|test|status]` — Gate TESTNET (demo money) mirror of the A-/U-track trades: the switch, the margin per trade of each pair (0 = not traded) and the on-exchange stop check (leverage = the signal's recommended one), a keys/balance check, totals",
@@ -3458,6 +3459,50 @@ def _testnet_schedule_text() -> str:
     on = [w for w, f in zip(_cfg.TESTNET_WEEKDAYS, _cfg.TESTNET_DAYS) if f]
     days = "every day" if len(on) == 7 else (", ".join(on) if on else "no day (nothing new opens)")
     return f"Schedule (UTC days): {days} · NYSE holidays {'skipped' if _cfg.TESTNET_SKIP_HOLIDAYS else 'traded'}"
+
+
+def _scan_schedule_text() -> str:
+    on = [w for w, f in zip(_cfg.TESTNET_WEEKDAYS, _cfg.SCAN_DAYS) if f]
+    days = "every day" if len(on) == 7 else (", ".join(on) if on else "no day (no new signals at all)")
+    return f"Signal scan schedule (UTC days): {days} · NYSE holidays {'skipped' if _cfg.SCAN_SKIP_HOLIDAYS else 'scanned'}"
+
+
+@core.bot.command(name="schedule", aliases=["scanschedule"])
+async def schedule_cmd(ctx, *args):
+    """
+    When the bot looks for NEW signals. On an unticked UTC weekday (or a NYSE holiday, if skipped) no new signal
+    opens and no shadow record is captured; open trades are still managed. Default: every day, holidays scanned.
+
+    Usage: !schedule                      - show the current schedule
+           !schedule days mon,tue,wed     - scan only on these weekdays; `all` = every day
+           !schedule holidays on|off      - on = skip NYSE holidays
+    """
+    import re
+    import market_hours
+    sub = args[0].lower() if args else ""
+    if sub == "days":
+        names = [w.lower() for w in _cfg.TESTNET_WEEKDAYS]
+        raw = [x for x in re.split(r"[,\s]+", " ".join(args[1:]).lower()) if x]
+        if raw == ["all"]:
+            flags = [True] * 7
+        elif raw and all(x[:3] in names for x in raw):
+            flags = [n in {x[:3] for x in raw} for n in names]
+        else:
+            await ctx.send("❌ Usage: `!schedule days mon,tue,wed,thu,fri` or `!schedule days all` (UTC weekdays).")
+            return
+        _cfg.SCAN_DAYS[:] = flags
+    elif sub == "holidays":
+        if len(args) < 2 or args[1].lower() not in ("on", "off"):
+            await ctx.send("❌ Usage: `!schedule holidays on|off`")
+            return
+        _cfg.SCAN_SKIP_HOLIDAYS = args[1].lower() == "on"
+    elif sub:
+        await ctx.send("❌ Usage: `!schedule`, `!schedule days <mon,tue,...|all>` or `!schedule holidays <on|off>`")
+        return
+    if sub:
+        _cfg.save_scan_schedule()
+    now_off = market_hours.schedule_block_reason(_cfg.SCAN_DAYS, _cfg.SCAN_SKIP_HOLIDAYS)
+    await ctx.send("🗓️ " + _scan_schedule_text() + (f"\n⏸ Paused right now: {now_off}" if now_off else ""))
 
 
 @core.bot.command(name="testnet")
