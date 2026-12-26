@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import ScheduleFields from './ScheduleFields'
 import { useI18n } from '../i18n'
 
 const faint = { color: 'var(--text-faint)' }
@@ -38,19 +37,6 @@ function PairRow({ p, onSaved }) {
         {err && <span style={{ color: 'var(--short)', marginLeft: 8 }}>{err}</span>}
       </td>
     </tr>
-  )
-}
-
-function ScheduleBlock({ schedule, onSaved }) {
-  const { t } = useI18n()
-  return (
-    <ScheduleFields
-      schedule={schedule}
-      save={async (changes) => { await api.setTestnetSchedule(changes); onSaved() }}
-      hint={t('Days on which NEW testnet trades may open (UTC day of the signal). A signal on an unticked day is recorded as skipped; open trades are still managed.')}
-      holidayLabel={t('Do not trade on NYSE holidays')}
-      pausedLabel={t('New trades are paused right now')}
-    />
   )
 }
 
@@ -101,7 +87,6 @@ export default function TestnetPanel({ lastEvent }) {
           </table>
         </div>
       )}
-      {data?.schedule && <ScheduleBlock schedule={data.schedule} onSaved={load} />}
       {data?.open_check?.length > 0 && (
         <div style={{ fontSize: 12, marginBottom: 10 }}>
           {data.open_check.map((o) => (

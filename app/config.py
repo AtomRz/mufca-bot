@@ -1187,21 +1187,15 @@ INTRABAR_CHECK_ENABLED = load_intrabar_check()
 #   enabled - the header switch; OFF = no NEW testnet trades (open ones keep being managed)
 #   pairs   - margin per trade for EACH tracked pair (the position size is margin x leverage);
 #             0 = this pair is not traded. There is no common margin.
-#   days    - seven flags, Monday..Sunday (UTC day of the signal): a NEW trade opens only on a ticked day.
-#   skip_holidays - ON = no NEW trade on a NYSE holiday (New York date; weekends are not holidays).
-#   Both only gate NEW trades: open ones keep being managed. A signal on a blocked day is recorded as skipped.
+#   There is no separate day/holiday schedule: the mirror follows the signal scan schedule (SCAN_DAYS below).
 TESTNET_TRADING_FILE = os.path.join(DATA_DIR, "testnet_trading.json")
 TESTNET_MARGIN_MIN = 1.0
 TESTNET_MARGIN_MAX = 100000.0
 
 def load_testnet_trading() -> dict:
-    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "pairs": {}, "margin_usdt": None,
-                                                    "days": [True] * 7, "skip_holidays": False})
+    return _load_typed(TESTNET_TRADING_FILE, {"enabled": False, "pairs": {}, "margin_usdt": None})
 
-TESTNET_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-
-def _clean_testnet_days(raw) -> list:
+def _clean_days(raw) -> list:
     """Seven booleans Monday..Sunday; anything malformed means 'every day' (the old behaviour)."""
     if isinstance(raw, (list, tuple)) and len(raw) == 7:
         return [bool(x) for x in raw]
@@ -1217,7 +1211,7 @@ def load_scan_schedule() -> dict:
     return _load_typed(SCAN_SCHEDULE_FILE, {"days": [True] * 7, "skip_holidays": False})
 
 _scan_cfg = load_scan_schedule()
-SCAN_DAYS = _clean_testnet_days(_scan_cfg.get("days"))
+SCAN_DAYS = _clean_days(_scan_cfg.get("days"))
 SCAN_SKIP_HOLIDAYS = bool(_scan_cfg.get("skip_holidays", False))
 
 def save_scan_schedule():
@@ -1226,7 +1220,6 @@ def save_scan_schedule():
 def save_testnet_trading(enabled: bool, pairs: Optional[dict] = None):
     safe_json_save(TESTNET_TRADING_FILE, {
         "enabled": bool(enabled), "pairs": dict(TESTNET_PAIRS if pairs is None else pairs),
-        "days": list(TESTNET_DAYS), "skip_holidays": bool(TESTNET_SKIP_HOLIDAYS),
     })
 
 def _clean_testnet_pairs(raw) -> dict:
@@ -1242,8 +1235,6 @@ def _clean_testnet_pairs(raw) -> dict:
 _testnet_cfg = load_testnet_trading()
 TESTNET_TRADING_ENABLED = bool(_testnet_cfg.get("enabled", False))
 TESTNET_PAIRS = _clean_testnet_pairs(_testnet_cfg.get("pairs"))
-TESTNET_DAYS = _clean_testnet_days(_testnet_cfg.get("days"))
-TESTNET_SKIP_HOLIDAYS = bool(_testnet_cfg.get("skip_holidays", False))
 if _testnet_cfg.get("margin_usdt") is not None:        # older file with ONE common margin: every pair starts with it, then it is dropped
     _legacy = _clean_testnet_pairs({"x": _testnet_cfg["margin_usdt"]}).get("x", 0.0)
     for _t in TICKERS:
