@@ -1,10 +1,6 @@
 // Translations for TestnetPanel.jsx and TestnetSwitch.jsx (header switch + Testnet tab).
 export default {
   ru: {
-    'Days on which NEW testnet trades may open (UTC day of the signal). A signal on an unticked day is recorded as skipped; open trades are still managed.': 'Дни, в которые могут открываться НОВЫЕ сделки на тестнете (день сигнала по UTC). Сигнал в день без галочки записывается как пропущенный; открытые сделки сопровождаются как обычно.',
-    'Do not trade on NYSE holidays': 'Не торговать в праздники NYSE',
-    'New trades are paused right now': 'Новые сделки сейчас на паузе',
-    'Mon': 'Пн', 'Tue': 'Вт', 'Wed': 'Ср', 'Thu': 'Чт', 'Fri': 'Пт', 'Sat': 'Сб', 'Sun': 'Вс',
     'Margin must be 0 (off) or between 1 and 100000 USDT': 'Сумма: 0 (выкл) или от 1 до 100000 USDT',
     'Margin per trade for each pair. 0 = the pair is not traded. Trades open only while the header switch is ON.': 'Сумма на сделку для каждой пары. 0 = пара не торгуется. Сделки открываются, только пока включён тумблер в шапке.',
     'not traded': 'не торгуется',
@@ -38,10 +34,6 @@ export default {
     'note': 'заметка',
   },
   ka: {
-    'Days on which NEW testnet trades may open (UTC day of the signal). A signal on an unticked day is recorded as skipped; open trades are still managed.': 'დღეები, როცა ტესტნეტზე ახალი გარიგებების გახსნა შეიძლება (სიგნალის დღე UTC-ით). სიგნალი უნიშნო დღეს ჩაიწერება როგორც გამოტოვებული; გახსნილი გარიგებები ჩვეულებრივ მიმდინარეობს.',
-    'Do not trade on NYSE holidays': 'არ ივაჭროს NYSE-ის დასვენების დღეებში',
-    'New trades are paused right now': 'ახალი გარიგებები ახლა შეჩერებულია',
-    'Mon': 'ორშ', 'Tue': 'სამ', 'Wed': 'ოთხ', 'Thu': 'ხუთ', 'Fri': 'პარ', 'Sat': 'შაბ', 'Sun': 'კვი',
     'Margin must be 0 (off) or between 1 and 100000 USDT': 'თანხა: 0 (გამორთვა) ან 1-დან 100000 USDT-მდე',
     'Margin per trade for each pair. 0 = the pair is not traded. Trades open only while the header switch is ON.': 'თანხა გარიგებაზე თითოეული წყვილისთვის. 0 = წყვილი არ იყიდება. გარიგებები იხსნება მხოლოდ მაშინ, როცა სათაურის ჩამრთველი ჩართულია.',
     'not traded': 'არ ივაჭრება',

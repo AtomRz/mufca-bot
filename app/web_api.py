@@ -2431,7 +2431,7 @@ async def set_testnet_pair(body: TestnetPairIn):
     return {"ticker": body.ticker, "margin_usdt": m}
 
 
-class TestnetScheduleIn(BaseModel):
+class ScanScheduleIn(BaseModel):
     days: Optional[List[bool]] = None        # seven flags, Monday..Sunday (UTC day)
     skip_holidays: Optional[bool] = None
 
@@ -2443,7 +2443,7 @@ def _scan_schedule_view() -> dict:
 
 
 @app.post("/api/config/scan-schedule")
-async def set_scan_schedule(body: TestnetScheduleIn):
+async def set_scan_schedule(body: ScanScheduleIn):
     """Weekdays (UTC, Mon..Sun) on which the bot looks for NEW signals, and whether NYSE holidays are skipped.
     Off = no new signal opens and no shadow record is captured; open trades are still managed."""
     if body.days is not None:
@@ -2457,23 +2457,6 @@ async def set_scan_schedule(body: TestnetScheduleIn):
     view = _scan_schedule_view()
     await broadcast_event({"type": "config_changed", "key": "scan_schedule", "value": view})
     return view
-
-
-@app.post("/api/config/testnet-schedule")
-async def set_testnet_schedule(body: TestnetScheduleIn):
-    """Weekdays on which NEW testnet trades may open (Mon..Sun, UTC day of the signal) and whether NYSE holidays
-    are skipped. Gates new trades only; open ones are still managed. A blocked signal is recorded as skipped."""
-    if body.days is not None:
-        if len(body.days) != 7:
-            raise HTTPException(422, "days must hold seven flags, Monday..Sunday")
-        _cfg.TESTNET_DAYS[:] = [bool(x) for x in body.days]
-    if body.skip_holidays is not None:
-        _cfg.TESTNET_SKIP_HOLIDAYS = bool(body.skip_holidays)
-    _cfg.save_testnet_trading(_cfg.TESTNET_TRADING_ENABLED)
-    logger.info(f"[TESTNET] schedule: days={_cfg.TESTNET_DAYS} skip_holidays={_cfg.TESTNET_SKIP_HOLIDAYS}")
-    sched = testnet_trader.status()["schedule"]
-    await broadcast_event({"type": "config_changed", "key": "testnet_schedule", "value": sched})
-    return sched
 
 
 @app.post("/api/testnet/test")

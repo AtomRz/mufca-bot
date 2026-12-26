@@ -267,15 +267,6 @@ def _label_exit(rec: Dict) -> str:
     return name
 
 
-# ── schedule ──────────────────────────────────────────────────────────
-def schedule_block(now: Optional[float] = None) -> Optional[str]:
-    """Why a NEW trade may not open right now (day of the week not ticked / NYSE holiday), else None.
-    The day is the UTC weekday. Open trades are not affected."""
-    import market_hours
-    reason = market_hours.schedule_block_reason(_cfg.TESTNET_DAYS, _cfg.TESTNET_SKIP_HOLIDAYS, now)
-    return f"{reason} (testnet schedule)" if reason else None
-
-
 # ── open ──────────────────────────────────────────────────────────────
 def _skipped(rec: Dict, reason: str) -> Dict:
     rec["status"] = STATUS_SKIPPED
@@ -471,10 +462,6 @@ def _sync_blocking(ticker: str, tf: str, snaps: Dict[str, Dict], enabled: bool, 
                        "lev_plan": trade.get("lev"), "margin_usdt": margin, "created_ms": int(time.time() * 1000),
                        "status": STATUS_ERROR}
                 recs[k] = rec
-                blocked = schedule_block()
-                if blocked:
-                    events.append(_skipped(rec, blocked))
-                    continue
                 if any(r["ticker"] == ticker for r in _open_records()):
                     events.append(_skipped(rec, "another testnet position on this ticker is still open"))
                     continue
@@ -549,8 +536,6 @@ def status() -> Dict:
     return {
         "enabled": bool(_cfg.TESTNET_TRADING_ENABLED),
         "pairs": pair_settings(),
-        "schedule": {"days": list(_cfg.TESTNET_DAYS), "skip_holidays": bool(_cfg.TESTNET_SKIP_HOLIDAYS),
-                     "blocked_now": schedule_block()},
         "has_keys": has_keys(),
         "summary": summary(),
     }

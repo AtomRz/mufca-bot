@@ -1,6 +1,7 @@
 // Translations for SettingsPanel.jsx (settings tab).
 export default {
   ru: {
+    'Mon': 'Пн', 'Tue': 'Вт', 'Wed': 'Ср', 'Thu': 'Чт', 'Fri': 'Пт', 'Sat': 'Сб', 'Sun': 'Вс',
     'Signal scan schedule: days (UTC) on which the bot looks for NEW signals. On an unticked day, or on a holiday if skipped, no new signal opens and no shadow record is captured; open trades are still managed.': 'Расписание поиска сигналов: дни (UTC), в которые бот ищет НОВЫЕ сигналы. В день без галочки, а при включённой галочке и в праздник, новые сигналы не открываются и теневые записи не создаются; открытые сделки сопровождаются как обычно.',
     'Do not look for signals on NYSE holidays': 'Не искать сигналы в праздники NYSE',
     'Signal search is paused right now': 'Поиск сигналов сейчас на паузе',
@@ -243,6 +244,7 @@ export default {
     'Shown on the TA tab (switch the layer on there), calculated on closed daily candles. Purely visual: nothing here is read by signals, filters, TP/SL or confidence. The Smoothing switch is on the TA tab itself.': 'Отображается на вкладке ТА (слой включается там), считается по закрытым дневным свечам. Чисто визуально: ничто здесь не учитывается сигналами, фильтрами, TP/SL или уверенностью. Переключатель «Сглаживание» находится на самой вкладке ТА.',
   },
   ka: {
+    'Mon': 'ორშ', 'Tue': 'სამ', 'Wed': 'ოთხ', 'Thu': 'ხუთ', 'Fri': 'პარ', 'Sat': 'შაბ', 'Sun': 'კვი',
     'Signal scan schedule: days (UTC) on which the bot looks for NEW signals. On an unticked day, or on a holiday if skipped, no new signal opens and no shadow record is captured; open trades are still managed.': 'სიგნალების ძიების განრიგი: დღეები (UTC), როცა ბოტი ახალ სიგნალებს ეძებს. უნიშნო დღეს, ხოლო ჩართული ნიშნის შემთხვევაში დასვენების დღესაც, ახალი სიგნალი არ იხსნება და ჩრდილოვანი ჩანაწერი არ იქმნება; გახსნილი გარიგებები ჩვეულებრივ მიმდინარეობს.',
     'Do not look for signals on NYSE holidays': 'არ ეძებოს სიგნალები NYSE-ის დასვენების დღეებში',
     'Signal search is paused right now': 'სიგნალების ძიება ახლა შეჩერებულია',
